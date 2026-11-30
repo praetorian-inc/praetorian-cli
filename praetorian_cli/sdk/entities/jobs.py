@@ -68,7 +68,7 @@ class Jobs:
             >>> # Add a job with configuration
             >>> web_app = "#webapplication#https://app.example.com/"
             >>> jobs = sdk.jobs.add(web_app, ["crawler"],
-            >>>                      '{"run-type": "login"}')
+            >>>                      '{"run-type": "automatic-crawl"}')
 
             >>> # Crawl a web application as a saved web-auth credential
             >>> jobs = sdk.jobs.add(web_app, ["crawler"], None,

@@ -266,7 +266,7 @@ def job(sdk, key, capabilities, config, credentials):
         - guard add job --key "#asset#example.com#1.2.3.4"
         - guard add job --key "#asset#example.com#1.2.3.4" -c subdomain -c portscan
         - guard add job --key "#port#tcp#22#asset#example.com#1.2.3.4" -c ssh
-        - guard add job --key "#webapplication#https://app.example.com/" -c crawler --config '{"run-type":"login"}'
+        - guard add job --key "#webapplication#https://app.example.com/" -c crawler --config '{"run-type":"automatic-crawl"}'
         - guard add job --key "#webapplication#https://app.example.com/" -c crawler --credential "e4644f37-6985-40b4-8d07-5311516d98f1"
     """
     key = resolve_entity_reference(sdk, key, None)
