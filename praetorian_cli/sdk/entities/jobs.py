@@ -1,7 +1,26 @@
 import json
 import time
+import uuid
 
 from praetorian_cli.sdk.entities.search import flatten_results
+
+WEB_AUTH_TARGET_PREFIXES = ('#webapplication#', '#webpage#')
+WEB_AUTH_MODE = 'web-auth-mode'
+WEB_AUTH_CREDENTIAL_ID = 'web-auth-credential-id'
+
+
+def web_auth_selection(config, credentials):
+    # The backend reads a web target's login identity from job config;
+    # credential_ids is reserved for Active Directory credentials.
+    if WEB_AUTH_MODE in config or WEB_AUTH_CREDENTIAL_ID in config:
+        raise Exception(f'Pass the web-auth credential either as a credential or in config[{WEB_AUTH_MODE}], not both.')
+    if len(credentials) != 1:
+        raise Exception('A web application job logs in as one identity; pass a single credential.')
+    try:
+        credential_id = str(uuid.UUID(credentials[0]))
+    except ValueError:
+        raise Exception(f'Credential "{credentials[0]}" is not a credential ID (UUID).')
+    return {WEB_AUTH_MODE: 'specific', WEB_AUTH_CREDENTIAL_ID: credential_id}
 
 
 class Jobs:
@@ -29,6 +48,9 @@ class Jobs:
         :param config: Optional JSON configuration string for capability
             parameters
         :type config: str or None
+        :param credentials: Credential IDs to use. For a web application or
+            webpage target, the single saved web-auth credential to log in as
+        :type credentials: list or None
         :return: List of created job objects
         :rtype: list
         :raises Exception: If the config parameter contains invalid JSON
@@ -69,16 +91,18 @@ class Jobs:
         if capabilities:
             body = body | dict(capabilities=capabilities)
 
-        if config:
-            try:
-                body = body | dict(config=json.loads(config))
-            except json.JSONDecodeError as e:
-                raise Exception(f"Invalid JSON in configuration string: {e}")
-            except Exception as e:
-                raise Exception(f"Error processing configuration string: {e}")
+        try:
+            config = json.loads(config) if config else {}
+        except json.JSONDecodeError as e:
+            raise Exception(f"Invalid JSON in configuration string: {e}")
 
-        if credentials:
+        if credentials and target_key.startswith(WEB_AUTH_TARGET_PREFIXES):
+            config = config | web_auth_selection(config, credentials)
+        elif credentials:
             body = body | dict(credential_ids=credentials)
+
+        if config:
+            body = body | dict(config=config)
 
         return self.api.force_add('job', body)
 

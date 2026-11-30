@@ -139,7 +139,8 @@ def retest(sdk, risk_key, wait):
 @click.argument('target')
 @click.argument('tool_args', nargs=-1, type=click.UNPROCESSED)
 @click.option('-c', '--config', 'extra_config', default='', help='Extra JSON config to merge')
-@click.option('--credential', multiple=True, help='Credential ID(s) to use')
+@click.option('--credential', multiple=True,
+              help='Credential ID(s) to use. On a web application, the saved login to scan as')
 @click.option('--wait', is_flag=True, default=False, help='Wait for job completion and show results')
 @click.option('--ask', 'use_agent', is_flag=True, default=False, help='Run via Marcus AI agent instead of direct job')
 @click.option('--local', is_flag=True, default=False, help='Run locally using installed binary')
@@ -157,6 +158,7 @@ def tool(sdk, tool_name, target, tool_args, extra_config, credential, wait, use_
         guard run tool brutus 10.0.1.5:22
         guard run tool <capability> <target>
         guard run tool <capability> <target> --remote -c '{"param":"value"}'
+        guard run tool crawler "#webapplication#https://app.example.com/" --remote --credential <credential-id>
         guard run tool <capability> <target> -- --tool-flag
     """
     from praetorian_cli.runners.local import is_installed as _is_installed

@@ -253,7 +253,8 @@ def apk(sdk, local_filepath, chariot_filepath):
 @click.option('-c', '--capability', 'capabilities', multiple=True,
               help='Capabilities to run (can be specified multiple times)')
 @click.option('-g', '--config', help='JSON configuration string')
-@click.option('-s', '--credential', 'credentials', help='Credential ID to use with the job', multiple=True)
+@click.option('-s', '--credential', 'credentials', multiple=True,
+              help='Credential ID to use with the job. On a web application, the saved login to scan as')
 def job(sdk, key, capabilities, config, credentials):
     """ Schedule scan jobs for an asset or an attribute
 
@@ -267,7 +268,7 @@ def job(sdk, key, capabilities, config, credentials):
         - guard add job --key "#asset#example.com#1.2.3.4" -c subdomain -c portscan
         - guard add job --key "#attribute#ssh#22#asset#api.www.example.com#1.2.3.4"
         - guard add job --key "#asset#example.com#1.2.3.4" --config '{"run-type":"login"}'
-        - guard add job --key "#asset#example.com#1.2.3.4" --config '{"run-type":"login"} --credential "E4644F37-6985-40B4-8D07-5311516D98F1"'
+        - guard add job --key "#webapplication#https://app.example.com/" -c crawler --credential "e4644f37-6985-40b4-8d07-5311516d98f1"
     """
     key = resolve_entity_reference(sdk, key, None)
     sdk.jobs.add(key, capabilities, config, credentials)
