@@ -32,18 +32,18 @@ class Jobs:
 
     def add(self, target_key, capabilities=None, config=None, credentials=None):
         """
-        Add a job to execute capabilities against an asset or attribute.
+        Add a job to execute capabilities against an entity.
 
         Jobs are execution units that run security scanning capabilities
         against targets. Each job can execute multiple capabilities and can be
         configured with custom parameters. Jobs are queued for execution and
         their status can be monitored through the job lifecycle.
 
-        :param target_key: The key of the target entity (asset or attribute)
-            to run the job against
+        :param target_key: The key of the entity to run the job against (an
+            asset, port, web application, webpage, repository, ...)
         :type target_key: str
         :param capabilities: List of capability names to execute (e.g.,
-            ['nuclei', 'portscan', 'subdomain'])
+            ['subdomain', 'portscan'])
         :type capabilities: list
         :param config: Optional JSON configuration string for capability
             parameters
@@ -63,12 +63,16 @@ class Jobs:
 
             >>> # Add a job with specific capabilities
             >>> jobs = sdk.jobs.add("#asset#example.com#1.2.3.4",
-            >>>                      ["nuclei", "portscan"])
+            >>>                      ["subdomain", "portscan"])
 
             >>> # Add a job with configuration
-            >>> config = '{"run-type": "login", "timeout": 300}'
-            >>> jobs = sdk.jobs.add("#asset#example.com#1.2.3.4", ["nuclei"],
-            >>>                          config)
+            >>> web_app = "#webapplication#https://app.example.com/"
+            >>> jobs = sdk.jobs.add(web_app, ["crawler"],
+            >>>                      '{"run-type": "login"}')
+
+            >>> # Crawl a web application as a saved web-auth credential
+            >>> jobs = sdk.jobs.add(web_app, ["crawler"], None,
+            >>>                      ["e4644f37-6985-40b4-8d07-5311516d98f1"])
 
         **Job Object Structure:**
             Each job in the returned list contains:
@@ -81,11 +85,10 @@ class Jobs:
             - created: Job creation timestamp
 
         **Common Capabilities:**
-            - nuclei: Network vulnerability scanner
-            - portscan: Port scanning capability
-            - subdomain: Subdomain enumeration
-            - crawler: Web application crawler
-            - whois: Domain registration information lookup
+            - subdomain: Subdomain enumeration (asset)
+            - portscan: Port scanning (asset)
+            - nuclei: Vulnerability scanner (port)
+            - crawler: Web application crawler (web application)
         """
         body = dict(key=target_key)
         if capabilities:
