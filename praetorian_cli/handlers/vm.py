@@ -117,13 +117,19 @@ def revive(sdk, vm_id):
 @click.argument('vm_id', required=True)
 @click.option('-u', '--user', default='engineer', show_default=True,
               help='Login user on the VM.')
+@click.option('-c', '--command', help='Run this command on the VM instead of opening a shell.')
 @click.argument('args', nargs=-1)
-def ssh(sdk, vm_id, user, args):
+def ssh(sdk, vm_id, user, command, args):
     """ SSH into an Engineer VM over a 15-min vm-bound CA cert.
 
     Generates an ephemeral keypair, mints a certificate scoped to this VM, and
     execs ssh through the gateway ProxyCommand. Extra ssh flags after VM_ID are
     forwarded to ssh. No AWS credentials are used.
+
+    \b
+    Example usage:
+        - guard vm ssh VM_ID
+        - guard vm ssh VM_ID -c 'guard --version'
     """
     ssh_bin = shutil.which('ssh')
     keygen_bin = shutil.which('ssh-keygen')
@@ -162,6 +168,8 @@ def ssh(sdk, vm_id, user, args):
         ]
         ssh_argv.extend(args)
         ssh_argv.append(f'{user}@{vm_id}')
+        if command:
+            ssh_argv.append(command)
 
         click.echo(f'→ Connecting to engineer VM {vm_id} (cert valid ~15 min)…', err=True)
         result = subprocess.run(ssh_argv)
