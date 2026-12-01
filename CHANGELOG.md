@@ -1,5 +1,9 @@
 # Changelog
 
+# 2.7.1
+- [Bug fix] `--credential` on `run tool` and `add job` now selects a saved web-auth login when the target is a web application or webpage, instead of failing the job at credential retrieval
+- [Update] Added `-c/--command` to `guard vm ssh` to run a command on an Engineer VM instead of opening a shell
+
 # 2.7.0
 - [New Feature] Added `guard agent mcp headers` so Claude Code can connect to Guard's hosted MCP server with a Guard API key. See `docs/mcp.md`
 

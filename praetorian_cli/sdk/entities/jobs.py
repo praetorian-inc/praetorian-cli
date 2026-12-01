@@ -1,7 +1,26 @@
 import json
 import time
+import uuid
 
 from praetorian_cli.sdk.entities.search import flatten_results
+
+WEB_AUTH_TARGET_PREFIXES = ('#webapplication#', '#webpage#')
+WEB_AUTH_MODE = 'web-auth-mode'
+WEB_AUTH_CREDENTIAL_ID = 'web-auth-credential-id'
+
+
+def web_auth_selection(config, credentials):
+    # The backend reads a web target's login identity from job config;
+    # credential_ids is reserved for Active Directory credentials.
+    if WEB_AUTH_MODE in config or WEB_AUTH_CREDENTIAL_ID in config:
+        raise Exception(f'Pass the web-auth credential either as a credential or in config[{WEB_AUTH_MODE}], not both.')
+    if len(credentials) != 1:
+        raise Exception('A web application job logs in as one identity; pass a single credential.')
+    try:
+        credential_id = str(uuid.UUID(credentials[0]))
+    except ValueError:
+        raise Exception(f'Credential "{credentials[0]}" is not a credential ID (UUID).')
+    return {WEB_AUTH_MODE: 'specific', WEB_AUTH_CREDENTIAL_ID: credential_id}
 
 
 class Jobs:
@@ -13,22 +32,25 @@ class Jobs:
 
     def add(self, target_key, capabilities=None, config=None, credentials=None):
         """
-        Add a job to execute capabilities against an asset or attribute.
+        Add a job to execute capabilities against an entity.
 
         Jobs are execution units that run security scanning capabilities
         against targets. Each job can execute multiple capabilities and can be
         configured with custom parameters. Jobs are queued for execution and
         their status can be monitored through the job lifecycle.
 
-        :param target_key: The key of the target entity (asset or attribute)
-            to run the job against
+        :param target_key: The key of the entity to run the job against (an
+            asset, port, web application, webpage, repository, ...)
         :type target_key: str
         :param capabilities: List of capability names to execute (e.g.,
-            ['nuclei', 'portscan', 'subdomain'])
+            ['subdomain', 'portscan'])
         :type capabilities: list
         :param config: Optional JSON configuration string for capability
             parameters
         :type config: str or None
+        :param credentials: Credential IDs to use. For a web application or
+            webpage target, the single saved web-auth credential to log in as
+        :type credentials: list or None
         :return: List of created job objects
         :rtype: list
         :raises Exception: If the config parameter contains invalid JSON
@@ -41,12 +63,16 @@ class Jobs:
 
             >>> # Add a job with specific capabilities
             >>> jobs = sdk.jobs.add("#asset#example.com#1.2.3.4",
-            >>>                      ["nuclei", "portscan"])
+            >>>                      ["subdomain", "portscan"])
 
             >>> # Add a job with configuration
-            >>> config = '{"run-type": "login", "timeout": 300}'
-            >>> jobs = sdk.jobs.add("#asset#example.com#1.2.3.4", ["nuclei"],
-            >>>                          config)
+            >>> web_app = "#webapplication#https://app.example.com/"
+            >>> jobs = sdk.jobs.add(web_app, ["crawler"],
+            >>>                      '{"run-type": "automatic-crawl"}')
+
+            >>> # Crawl a web application as a saved web-auth credential
+            >>> jobs = sdk.jobs.add(web_app, ["crawler"], None,
+            >>>                      ["e4644f37-6985-40b4-8d07-5311516d98f1"])
 
         **Job Object Structure:**
             Each job in the returned list contains:
@@ -59,26 +85,27 @@ class Jobs:
             - created: Job creation timestamp
 
         **Common Capabilities:**
-            - nuclei: Network vulnerability scanner
-            - portscan: Port scanning capability
-            - subdomain: Subdomain enumeration
-            - crawler: Web application crawler
-            - whois: Domain registration information lookup
+            - subdomain: Subdomain enumeration (asset)
+            - portscan: Port scanning (asset)
+            - nuclei: Vulnerability scanner (port)
+            - crawler: Web application crawler (web application)
         """
         body = dict(key=target_key)
         if capabilities:
             body = body | dict(capabilities=capabilities)
 
-        if config:
-            try:
-                body = body | dict(config=json.loads(config))
-            except json.JSONDecodeError as e:
-                raise Exception(f"Invalid JSON in configuration string: {e}")
-            except Exception as e:
-                raise Exception(f"Error processing configuration string: {e}")
+        try:
+            config = json.loads(config) if config else {}
+        except json.JSONDecodeError as e:
+            raise Exception(f"Invalid JSON in configuration string: {e}")
 
-        if credentials:
+        if credentials and target_key.startswith(WEB_AUTH_TARGET_PREFIXES):
+            config = config | web_auth_selection(config, credentials)
+        elif credentials:
             body = body | dict(credential_ids=credentials)
+
+        if config:
+            body = body | dict(config=config)
 
         return self.api.force_add('job', body)
 
