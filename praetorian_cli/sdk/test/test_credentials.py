@@ -141,11 +141,7 @@ class TestEphemeralCredentials:
 
 
 class TestCredentialsGet:
-    def test_get_builds_broker_request_with_resolution_by_target(self):
-        """The broker rejects Get requests without Resolution (PR #5457). The
-        CLI always passes an explicit credential_id, so Resolution must be
-        'by-target' — anything else either ignores the id (global) or requires
-        a ResourceKey the CLI doesn't have (from-parent)."""
+    def test_get_builds_broker_request_without_resolution(self):
         api = MagicMock()
         api.post.return_value = {'credentialValue': {'token': 'abc'}}
         creds = Credentials(api=api)
@@ -164,9 +160,33 @@ class TestCredentialsGet:
             'Category': 'env-integration',
             'Type': 'aws',
             'Format': ['token'],
-            'Resolution': 'by-target',
             'Parameters': {'accountId': '123456789012'},
         })
+
+    def test_get_web_auth_selection_parameters_without_credential_id(self):
+        api = MagicMock()
+        api.post.return_value = {'credentialValue': {'webauth-blob': 'encoded'}}
+        parameters = {
+            'web-auth-mode': 'specific',
+            'web-auth-credential-id': '11111111-1111-4111-8111-111111111111',
+        }
+
+        result = Credentials(api=api).get(
+            '', 'env-integration', 'web-auth', ['token'],
+            resource_key='#webapplication#https://app.example.com/',
+            **parameters,
+        )
+
+        api.post.assert_called_once_with('broker', {
+            'Operation': 'get',
+            'CredentialID': '',
+            'Category': 'env-integration',
+            'Type': 'web-auth',
+            'Format': ['token'],
+            'ResourceKey': '#webapplication#https://app.example.com/',
+            'Parameters': parameters,
+        })
+        assert result == api.post.return_value
 
     def test_get_rewrites_credential_process_format_to_token(self):
         """`credential-process` is a client-side format — the broker sees
@@ -192,12 +212,9 @@ class TestCredentialsGet:
 
         sent = api.post.call_args.args[1]
         assert sent['Format'] == ['token']
-        assert sent['Resolution'] == 'by-target'
+        assert 'Resolution' not in sent
 
-    def test_get_with_from_parent_sends_resource_key(self):
-        """from-parent: broker walks DISCOVERED ancestors of ResourceKey for a
-        matching credential. ResourceKey is required, CredentialID may be
-        empty."""
+    def test_get_without_credential_id_sends_resource_key(self):
         api = MagicMock()
         api.post.return_value = {'ok': True}
         creds = Credentials(api=api)
@@ -207,7 +224,6 @@ class TestCredentialsGet:
             category='env-integration',
             type='aws',
             format=['token'],
-            resolution='from-parent',
             resource_key='#asset#example.com#1.2.3.4',
         )
 
@@ -217,7 +233,6 @@ class TestCredentialsGet:
             'Category': 'env-integration',
             'Type': 'aws',
             'Format': ['token'],
-            'Resolution': 'from-parent',
             'Parameters': {},
             'ResourceKey': '#asset#example.com#1.2.3.4',
         })
@@ -484,73 +499,82 @@ class TestDeleteCredential:
 
 
 class TestGetCredentialCLI:
-    """`guard get credential ...` — verifies the --resolution flag and its
-    interaction with CREDENTIAL_ID / --resource-key."""
+    """Credential selection is forwarded to the backend handler unchanged."""
 
-    def test_default_resolution_is_by_target(self, runner, fake_sdk):
+    def test_supplied_credential_id_passes_through(self, runner, fake_sdk):
         result = _invoke(runner, fake_sdk, [
-            'get', 'credential', 'cred-abc-123',
-            '--category', 'env-integration',
-            '--type', 'aws',
+            'get', 'credential', 'cred-abc-123', '--type', 'aws',
         ])
         assert result.exit_code == 0, result.output
         fake_sdk.credentials.get.assert_called_once_with(
-            'cred-abc-123', 'env-integration', 'aws', ['token'],
-            resolution='by-target', resource_key=None,
+            'cred-abc-123', 'env-integration', 'aws', ['token'], resource_key=None,
         )
 
-    def test_explicit_by_target_passes_through(self, runner, fake_sdk):
+    def test_resource_key_without_credential_id(self, runner, fake_sdk):
         result = _invoke(runner, fake_sdk, [
-            'get', 'credential', 'cred-abc-123',
-            '--resolution', 'by-target',
-            '--type', 'aws',
-        ])
-        assert result.exit_code == 0, result.output
-        kwargs = fake_sdk.credentials.get.call_args.kwargs
-        assert kwargs['resolution'] == 'by-target'
-        assert kwargs['resource_key'] is None
-
-    def test_from_parent_requires_resource_key(self, runner, fake_sdk):
-        result = _invoke(runner, fake_sdk, [
-            'get', 'credential',
-            '--resolution', 'from-parent',
-            '--type', 'aws',
-        ])
-        assert result.exit_code != 0
-        assert '--resource-key' in result.output
-        fake_sdk.credentials.get.assert_not_called()
-
-    def test_from_parent_with_resource_key(self, runner, fake_sdk):
-        result = _invoke(runner, fake_sdk, [
-            'get', 'credential',
-            '--resolution', 'from-parent',
+            'get', 'credential', '--type', 'aws',
             '--resource-key', '#asset#example.com#1.2.3.4',
-            '--type', 'aws',
         ])
         assert result.exit_code == 0, result.output
         fake_sdk.credentials.get.assert_called_once_with(
             '', 'env-integration', 'aws', ['token'],
-            resolution='from-parent',
             resource_key='#asset#example.com#1.2.3.4',
         )
 
-    def test_by_target_requires_credential_id(self, runner, fake_sdk):
+    def test_web_auth_parameters_without_credential_id(self, runner, fake_sdk):
         result = _invoke(runner, fake_sdk, [
-            'get', 'credential',
-            '--resolution', 'by-target',
-            '--type', 'aws',
+            'get', 'credential', '--type', 'web-auth',
+            '--resource-key', '#webapplication#https://app.example.com/',
+            '--parameters', 'web-auth-mode', 'specific',
+            '--parameters', 'web-auth-credential-id', 'selected-id',
+        ])
+        assert result.exit_code == 0, result.output
+        fake_sdk.credentials.get.assert_called_once_with(
+            '', 'env-integration', 'web-auth', ['token'],
+            resource_key='#webapplication#https://app.example.com/',
+            **{'web-auth-mode': 'specific', 'web-auth-credential-id': 'selected-id'},
+        )
+
+    def test_id_resource_key_parameters_and_format_pass_through(self, runner, fake_sdk):
+        result = _invoke(runner, fake_sdk, [
+            'get', 'credential', 'selected-id', '--type', 'web-auth',
+            '--category', 'env-integration', '--format', 'env',
+            '--resource-key', '#webapplication#https://app.example.com/',
+            '--parameters', 'web-auth-mode', 'none',
+        ])
+        assert result.exit_code == 0, result.output
+        fake_sdk.credentials.get.assert_called_once_with(
+            'selected-id', 'env-integration', 'web-auth', ['env'],
+            resource_key='#webapplication#https://app.example.com/',
+            **{'web-auth-mode': 'none'},
+        )
+        fake_sdk.credentials.format_output.assert_called_once_with(
+            fake_sdk.credentials.get.return_value,
+        )
+
+    def test_selection_validation_is_delegated_to_backend(self, runner, fake_sdk):
+        result = _invoke(runner, fake_sdk, ['get', 'credential', '--type', 'aws'])
+        assert result.exit_code == 0, result.output
+        fake_sdk.credentials.get.assert_called_once_with(
+            '', 'env-integration', 'aws', ['token'], resource_key=None,
+        )
+
+    def test_removed_resolution_option_is_rejected(self, runner, fake_sdk):
+        result = _invoke(runner, fake_sdk, [
+            'get', 'credential', 'cred-abc-123', '--resolution', 'by-target',
         ])
         assert result.exit_code != 0
-        assert 'CREDENTIAL_ID' in result.output
+        assert 'No such option' in result.output
+        assert '--resolution' in result.output
         fake_sdk.credentials.get.assert_not_called()
 
-    def test_invalid_resolution_value_is_rejected(self, runner, fake_sdk):
-        result = _invoke(runner, fake_sdk, [
-            'get', 'credential', 'cred-abc-123',
-            '--resolution', 'nope',
-        ])
-        assert result.exit_code != 0
-        assert 'nope' in result.output or "'by-target'" in result.output
+    def test_help_describes_handler_owned_selection(self, runner, fake_sdk):
+        result = _invoke(runner, fake_sdk, ['get', 'credential', '--help'])
+        assert result.exit_code == 0, result.output
+        assert '--resolution' not in result.output
+        assert 'from-parent' not in result.output
+        assert 'by-target' not in result.output
+        assert 'backend' in result.output.lower()
 
 
 class TestUpdateAssetSecret:

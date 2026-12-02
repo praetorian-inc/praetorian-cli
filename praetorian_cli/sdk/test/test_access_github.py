@@ -142,15 +142,15 @@ class TestGithubRetrieval:
         keyed by the integration's own key (see
         backend/pkg/services/account/integration_utils.go), not as a separate
         Credential entity with a HAS_CREDENTIAL edge. So the broker resolves
-        github via by-target with the integration key as CredentialID, not via
-        from-parent (which would walk the graph for a non-existent Credential).
+        github using the integration key as CredentialID; selection is owned
+        by the backend handler.
         """
         sdk = _sdk([_github_integration()],
                    response={'credentialValue': {'github': 'ghs_ok'}})
         _invoke(sdk)
         assert sdk.credentials.calls, 'broker should have been called'
         call = sdk.credentials.calls[0]
-        assert call['resolution'] == 'by-target'
+        assert 'resolution' not in call
         assert call['credential_id'] == _github_integration()['key']
         assert call['type'] == 'github'
         assert call['format'] == ['token']

@@ -288,14 +288,13 @@ def _integration_list(integrations):
 def _fetch_github_app_token(sdk, integration_key, target):
     """Resolve a github credential via the broker.
 
-    Github integrations don't use the standard "Asset + Credential record"
-    pattern that from-parent walks: the OAuth installation flow stores the
-    binding (installation_id, value) directly on the Account record, and the
+    The OAuth installation flow stores the binding (installation_id, value)
+    directly on the Account record, and the
     broker reads it from SSM keyed by the integration's own key
     (backend/pkg/services/account/integration_utils.go writes
     aws.Secrets.Set(account.Key, account.Secret); the github handler reads
     aws.Secrets.Get(request.CredentialID)). So for github, CredentialID *is*
-    the integration key, and the right resolution is by-target.
+    the integration key; the backend handler owns credential selection.
 
     Returns the token string on success, None after printing a stderr message
     on failure.
@@ -303,7 +302,6 @@ def _fetch_github_app_token(sdk, integration_key, target):
     try:
         result = sdk.credentials.get(
             integration_key, 'env-integration', 'github', ['token'],
-            resolution='by-target',
         )
     except Exception as e:
         msg = str(e)
