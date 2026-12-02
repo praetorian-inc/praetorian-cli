@@ -267,44 +267,33 @@ def configuration(chariot, key):
 @click.option('--category', default='env-integration', help='The category of the credential (e.g., integration, cloud)')
 @click.option('--type', default='default', help='The type of credential (e.g., aws, gcp, azure, static, ssh_key, json)')
 @click.option('--format', default='token', help='The format of the credential response')
-@click.option('--resolution',
-              type=click.Choice(['by-target', 'from-parent'], case_sensitive=False),
-              default='by-target',
-              show_default=True,
-              help='How the broker should locate the credential. '
-                   'by-target: use the supplied CREDENTIAL_ID as-is. '
-                   'from-parent: walk DISCOVERED ancestors of --resource-key to find one with a matching credential.')
 @click.option('--resource-key', default=None,
-              help='Asset/resource key to scope the lookup. Required when --resolution=from-parent.')
+              help='Asset/resource key to scope the lookup; requirements depend on the credential type.')
 @click.option('--parameters', nargs=2, multiple=True, help='Additional parameters, as --parameters key value')
-def credential(chariot, credential_id, category, type, format, resolution, resource_key, parameters):
+def credential(chariot, credential_id, category, type, format, resource_key, parameters):
     """ Get a specific credential
 
-    Retrieve a specific credential using the credential broker.
+    Retrieve a credential using the credential broker. The backend handler
+    determines which ID, resource key, and parameters are required.
 
     \b
     Argument:
-        - CREDENTIAL_ID: the ID of the credential to retrieve. Required for
-          --resolution=by-target; optional for from-parent.
+        - CREDENTIAL_ID: optional credential identifier. Web-auth accepts an ID
+          with --resource-key, or selection parameters when the ID is omitted.
 
     \b
     Example usages:
-        - guard get credential aws-prod --category integration --type aws --format json
-        - guard get credential ssh-key-1 --category cloud --type ssh_key --format pem
-        - guard get credential --resolution from-parent --resource-key '#asset#example.com#1.2.3.4' --type aws
+        - guard get credential --resource-key '#asset#example.com#1.2.3.4' --type aws
+        - guard get credential CREDENTIAL_UUID --type web-auth --resource-key '#webapplication#https://app.example.com/'
+        - guard get credential --type web-auth --resource-key '#webapplication#https://app.example.com/' --parameters web-auth-mode default
     """
-    if resolution == 'by-target' and not credential_id:
-        error('CREDENTIAL_ID is required when --resolution=by-target.')
-    if resolution == 'from-parent' and not resource_key:
-        error('--resource-key is required when --resolution=from-parent.')
-
     params = {}
     if parameters:
         params = {key: value for key, value in parameters}
 
     result = chariot.credentials.get(
         credential_id, category, type, [format],
-        resolution=resolution, resource_key=resource_key, **params,
+        resource_key=resource_key, **params,
     )
     output = chariot.credentials.format_output(result)
     click.echo(output)
