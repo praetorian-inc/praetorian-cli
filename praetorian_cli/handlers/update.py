@@ -27,6 +27,8 @@ def asset(chariot, key, status, surface, secret, cascade):
     """ Update the status, surface, or default credential of an asset
 
     Use --cascade to apply the status to the asset's whole application group.
+    For "#asset#www.example.com#1.2.3.4", that is every asset under www.example.com
+    (including its other IPs) and web applications on https://www.example.com.
 
     \b
     Argument:
