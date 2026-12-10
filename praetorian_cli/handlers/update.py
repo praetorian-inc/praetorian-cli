@@ -26,8 +26,7 @@ def update():
 def asset(chariot, key, status, surface, secret, cascade):
     """ Update the status, surface, or default credential of an asset
 
-    By default only the given asset is updated. With --cascade, the status is applied to its
-    parent application and every asset in that application.
+    Use --cascade to apply the status to the asset's whole application group.
 
     \b
     Argument:
