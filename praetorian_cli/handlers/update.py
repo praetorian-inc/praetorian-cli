@@ -22,7 +22,7 @@ def update():
 @click.option('--secret', default=None,
               help='For WebApplication assets, the credential ID to set as the default credential')
 @click.option('--cascade', is_flag=True, default=False,
-              help='Apply the status to the asset\'s whole application group, as the Assets page in the UI does')
+              help='Apply the status to all related assets')
 def asset(chariot, key, status, surface, secret, cascade):
     """ Update the status, surface, or default credential of an asset
 
