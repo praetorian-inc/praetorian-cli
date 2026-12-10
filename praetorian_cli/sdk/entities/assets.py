@@ -85,7 +85,8 @@ class Assets:
     def cascade(self, key, status):
         """
         Update the status of an asset's whole application group: the parent application and every
-        live asset in it, as the Assets page in the UI does.
+        live asset in it, as the Assets page in the UI does. An asset outside any application is
+        updated on its own.
 
         :param key: Exact key of any asset in the group, e.g., #asset#{dns}#{name}
         :type key: str
@@ -93,15 +94,14 @@ class Assets:
         :type status: str
         :return: The updated assets and their application
         :rtype: list
-        :raises ValueError: If the asset does not exist or does not belong to an application
         """
         asset = self.get(key)
-        if not asset:
-            raise ValueError(f'Asset {key} not found')
-        if not asset.get('group_key'):
-            raise ValueError(f'Asset {key} does not belong to an application')
+        group_key = asset.get('group_key') if asset else None
+        if not group_key:
+            # Not found by exact key (e.g., a deleted web application) or not in an application.
+            return self.update(key, status)
 
-        updated = self.api.upsert('asset', dict(key=asset['group_key'], status=status))
+        updated = self.api.upsert('asset', dict(key=group_key, status=status))
         # The application only updates its live members, so a deleted asset being restored is updated on its own.
         if key not in [item.get('key') for item in updated]:
             updated += self.update(key, status)

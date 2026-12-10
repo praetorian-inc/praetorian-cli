@@ -21,14 +21,15 @@ def update():
 @click.option('-f', '--surface', required=False, default='', help=f'Attack surface of the asset', show_default=False)
 @click.option('--secret', default=None,
               help='For WebApplication assets, the credential ID to set as the default credential')
-@click.option('--cascade', is_flag=True, default=False,
-              help='Apply the status to all related assets')
-def asset(chariot, key, status, surface, secret, cascade):
+@click.option('--no-cascade', is_flag=True, default=False,
+              help='Change the status of the given asset only, not of all related assets')
+def asset(chariot, key, status, surface, secret, no_cascade):
     """ Update the status, surface, or default credential of an asset
 
-    Use --cascade to apply the status to the asset's whole application group.
+    A status change applies to the asset's whole application group, as in the web UI.
     For "#asset#www.example.com#1.2.3.4", that is every asset under www.example.com
     (including its other IPs) and web applications on https://www.example.com.
+    Use --no-cascade to change only the given asset.
 
     \b
     Argument:
@@ -37,18 +38,16 @@ def asset(chariot, key, status, surface, secret, cascade):
     \b
     Example usages:
         - guard update asset "#asset#www.example.com#1.2.3.4" -s F
-        - guard update asset "#asset#www.example.com#1.2.3.4" -s F --cascade
+        - guard update asset "#asset#www.example.com#1.2.3.4" -s F --no-cascade
         - guard update asset "#asset#www.example.com#1.2.3.4" -f internal
         - guard update asset "#webapplication#https://app.example.com" --secret abc-123
     """
-    if cascade and (not status or surface or secret is not None):
-        raise click.UsageError('--cascade requires --status and cannot be combined with --surface or --secret')
-
     key = resolve_entity_reference(chariot, key, 'asset')
-    if cascade:
+    if status and not no_cascade:
         chariot.assets.cascade(key, status)
-        return
-    chariot.assets.update(key, status, surface, secret=secret)
+        status = None
+    if status or surface or secret is not None:
+        chariot.assets.update(key, status, surface, secret=secret)
 
 
 @update.group()

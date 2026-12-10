@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from click.testing import CliRunner
@@ -37,36 +37,26 @@ def test_cascade_restores_a_deleted_asset_on_its_own():
 
 
 @pytest.mark.parametrize('asset', [None, {'key': ASSET_KEY}])
-def test_cascade_requires_an_application(asset):
+def test_cascade_updates_an_asset_outside_any_application_on_its_own(asset):
     assets, api = assets_with(asset, [])
 
-    with pytest.raises(ValueError):
-        assets.cascade(ASSET_KEY, 'F')
-    api.upsert.assert_not_called()
+    assets.cascade(ASSET_KEY, 'F')
+
+    api.upsert.assert_called_once_with('asset', {'key': ASSET_KEY, 'status': 'F'})
 
 
-@pytest.mark.parametrize('argv, cascaded', [
-    (['-s', 'F'], False),
-    (['-s', 'F', '--cascade'], True),
+@pytest.mark.parametrize('argv, cascade, update', [
+    (['-s', 'F'], call(ASSET_KEY, 'F'), None),
+    (['-s', 'F', '--no-cascade'], None, call(ASSET_KEY, 'F', '', secret=None)),
+    (['-s', 'F', '-f', 'internal'], call(ASSET_KEY, 'F'), call(ASSET_KEY, None, 'internal', secret=None)),
+    (['--secret', 'cred-1'], None, call(ASSET_KEY, None, '', secret='cred-1')),
 ])
-def test_update_asset_cascades_only_with_the_flag(argv, cascaded):
-    sdk = invoke(['update', 'asset', ASSET_KEY, *argv]).sdk
-
-    assert sdk.assets.cascade.called == cascaded
-    assert sdk.assets.update.called != cascaded
-
-
-@pytest.mark.parametrize('argv', [
-    ['--cascade'],
-    ['-s', 'F', '--cascade', '-f', 'internal'],
-    ['-s', 'F', '--cascade', '--secret', 'cred-1'],
-])
-def test_update_asset_cascade_rejects_other_fields(argv):
+def test_update_asset_cascades_status_unless_no_cascade(argv, cascade, update):
     result = invoke(['update', 'asset', ASSET_KEY, *argv])
 
-    assert result.exit_code != 0
-    assert '--cascade requires --status' in result.output
-    result.sdk.assets.cascade.assert_not_called()
+    assert result.exit_code == 0, result.output
+    assert result.sdk.assets.cascade.call_args == cascade
+    assert result.sdk.assets.update.call_args == update
 
 
 def invoke(argv):
