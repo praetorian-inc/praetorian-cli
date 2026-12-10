@@ -82,6 +82,31 @@ class Assets:
 
         return self.api.upsert('asset', params)
 
+    def cascade(self, key, status):
+        """
+        Update the status of an asset's whole application group: the parent application and every
+        live asset in it, as the Assets page in the UI does.
+
+        :param key: Exact key of any asset in the group, e.g., #asset#{dns}#{name}
+        :type key: str
+        :param status: Asset status from Asset enum ('A', 'F', 'D', 'P', 'FR')
+        :type status: str
+        :return: The updated assets and their application
+        :rtype: list
+        :raises ValueError: If the asset does not exist or does not belong to an application
+        """
+        asset = self.get(key)
+        if not asset:
+            raise ValueError(f'Asset {key} not found')
+        if not asset.get('group_key'):
+            raise ValueError(f'Asset {key} does not belong to an application')
+
+        updated = self.api.upsert('asset', dict(key=asset['group_key'], status=status))
+        # The application only updates its live members, so a deleted asset being restored is updated on its own.
+        if key not in [item.get('key') for item in updated]:
+            updated += self.update(key, status)
+        return updated
+
     def delete(self, key):
         """
         Delete an asset.

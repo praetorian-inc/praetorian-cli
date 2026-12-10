@@ -21,8 +21,13 @@ def update():
 @click.option('-f', '--surface', required=False, default='', help=f'Attack surface of the asset', show_default=False)
 @click.option('--secret', default=None,
               help='For WebApplication assets, the credential ID to set as the default credential')
-def asset(chariot, key, status, surface, secret):
+@click.option('--cascade', is_flag=True, default=False,
+              help='Apply the status to the asset\'s whole application group, as the Assets page in the UI does')
+def asset(chariot, key, status, surface, secret, cascade):
     """ Update the status, surface, or default credential of an asset
+
+    By default only the given asset is updated. With --cascade, the status is applied to its
+    parent application and every asset in that application.
 
     \b
     Argument:
@@ -31,10 +36,17 @@ def asset(chariot, key, status, surface, secret):
     \b
     Example usages:
         - guard update asset "#asset#www.example.com#1.2.3.4" -s F
+        - guard update asset "#asset#www.example.com#1.2.3.4" -s F --cascade
         - guard update asset "#asset#www.example.com#1.2.3.4" -f internal
         - guard update asset "#webapplication#https://app.example.com" --secret abc-123
     """
+    if cascade and (not status or surface or secret is not None):
+        raise click.UsageError('--cascade requires --status and cannot be combined with --surface or --secret')
+
     key = resolve_entity_reference(chariot, key, 'asset')
+    if cascade:
+        chariot.assets.cascade(key, status)
+        return
     chariot.assets.update(key, status, surface, secret=secret)
 
 

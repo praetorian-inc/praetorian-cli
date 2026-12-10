@@ -1,5 +1,8 @@
 # Changelog
 
+# 2.7.3
+- [New Feature] Added `--cascade` to `update asset` to apply a status to the asset's whole application group, as the Assets page in the UI does; without it, only the given asset changes
+
 # 2.7.2
 - [Update] Updated the credential API shape
 
