@@ -248,10 +248,15 @@ class Chariot:
         if praetorian:
             params['praetorian'] = 'true'
 
-        presigned_url = self.chariot_request('PUT', self.url('/file'), params=params)
+        presigned_url = self.chariot_request('PUT', self.url('/file'), params=params | {'pending': 'true'})
         process_failure(presigned_url)
-        resp = requests.put(presigned_url.json()['url'], data=content, timeout=DEFAULT_HTTP_TIMEOUT)
+        upload = presigned_url.json()
+        resp = requests.put(upload['url'], data=content, headers=upload.get('headers', {}), timeout=DEFAULT_HTTP_TIMEOUT)
         process_failure(resp)
+
+        # Publish the file reference only after S3 accepts the contents.
+        registered = self.chariot_request('PATCH', self.url('/file'), params=params)
+        process_failure(registered)
         return resp
 
     def download(self, name: str, global_=False, praetorian=False) -> bytes:
