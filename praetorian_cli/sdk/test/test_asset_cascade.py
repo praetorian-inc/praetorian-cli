@@ -48,7 +48,9 @@ def test_cascade_updates_an_asset_outside_any_application_on_its_own(asset):
 @pytest.mark.parametrize('argv, cascade, update', [
     (['-s', 'F'], call(ASSET_KEY, 'F'), None),
     (['-s', 'F', '--no-cascade'], None, call(ASSET_KEY, 'F', '', secret=None)),
+    (['-s', 'F', '--no-cascade', '-f', 'internal'], None, call(ASSET_KEY, 'F', 'internal', secret=None)),
     (['-s', 'F', '-f', 'internal'], call(ASSET_KEY, 'F'), call(ASSET_KEY, None, 'internal', secret=None)),
+    (['-f', 'internal', '--no-cascade'], None, call(ASSET_KEY, None, 'internal', secret=None)),
     (['--secret', 'cred-1'], None, call(ASSET_KEY, None, '', secret='cred-1')),
 ])
 def test_update_asset_cascades_status_unless_no_cascade(argv, cascade, update):
@@ -57,6 +59,16 @@ def test_update_asset_cascades_status_unless_no_cascade(argv, cascade, update):
     assert result.exit_code == 0, result.output
     assert result.sdk.assets.cascade.call_args == cascade
     assert result.sdk.assets.update.call_args == update
+
+
+@pytest.mark.parametrize('argv', [[], ['--no-cascade'], ['-f', '']])
+def test_update_asset_rejects_nothing_to_update(argv):
+    result = invoke(['update', 'asset', ASSET_KEY, *argv])
+
+    assert result.exit_code == 2
+    assert 'Nothing to update' in result.output
+    result.sdk.assets.cascade.assert_not_called()
+    result.sdk.assets.update.assert_not_called()
 
 
 def invoke(argv):

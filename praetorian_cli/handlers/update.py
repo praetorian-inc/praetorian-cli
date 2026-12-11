@@ -42,11 +42,17 @@ def asset(chariot, key, status, surface, secret, no_cascade):
         - guard update asset "#asset#www.example.com#1.2.3.4" -f internal
         - guard update asset "#webapplication#https://app.example.com" --secret abc-123
     """
+    has_asset_only_fields = surface or secret is not None
+    if not status and not has_asset_only_fields:
+        raise click.UsageError('Nothing to update: pass --status, --surface, or --secret')
+
     key = resolve_entity_reference(chariot, key, 'asset')
     if status and not no_cascade:
         chariot.assets.cascade(key, status)
-        status = None
-    if status or surface or secret is not None:
+        # Surface and secret never cascade, so they go to the given asset alone.
+        if has_asset_only_fields:
+            chariot.assets.update(key, None, surface, secret=secret)
+    else:
         chariot.assets.update(key, status, surface, secret=secret)
 
 
