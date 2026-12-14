@@ -128,6 +128,13 @@ class Kind(Enum):
     MONITOREDTECHNIQUE = 'monitoredtechnique'
     MONITOREVENT = 'monitorevent'
 
+    # Cloud resource types
+    CLOUDRESOURCE = 'cloudresource'
+    AWSRESOURCE = 'awsresource'
+    GCPRESOURCE = 'gcpresource'
+    AZURERESOURCE = 'azureresource'
+    K8SRESOURCE = 'k8sresource'
+
     # Active Directory object types
     ADOBJECT = 'adobject'
     ADUSER = 'aduser'

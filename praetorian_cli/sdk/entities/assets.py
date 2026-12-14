@@ -2,6 +2,13 @@ from praetorian_cli.sdk.model.globals import Asset, Kind
 from praetorian_cli.sdk.model.query import Relationship, Node, Query, Filter, KIND_TO_LABEL, asset_of_key, RISK_NODE, ATTRIBUTE_NODE
 
 
+_CLOUD_PROVIDER = {
+    'awsresource': 'aws',
+    'gcpresource': 'gcp',
+    'azureresource': 'azure',
+    'k8sresource': 'kubernetes',
+}
+
 HUNT_SCOPE_CLASSES = {
     'hannibal': ['domain', 'tld', 'ipv4', 'ipv6', 'cidr'],
     'hannibal-cloud': ['amazon', 'azure', 'gcp'],
@@ -38,6 +45,9 @@ class Assets:
         payload = dict(group=group, identifier=identifier, status=status, attackSurface=[surface], type=type)
         if resource_type:
             payload['resourceType'] = resource_type
+        provider = _CLOUD_PROVIDER.get(type)
+        if provider:
+            payload['provider'] = provider
         return self.api.upsert('asset', payload)[0]
 
     def get(self, key, details=False):
@@ -266,6 +276,9 @@ class Assets:
             )
             if item.get('resource_type'):
                 p['resourceType'] = item['resource_type']
+            provider = _CLOUD_PROVIDER.get(p['type'])
+            if provider:
+                p['provider'] = provider
             payload_items.append(p)
         return self.api.post('bulk/asset', dict(action='upsert', items=payload_items))
 
