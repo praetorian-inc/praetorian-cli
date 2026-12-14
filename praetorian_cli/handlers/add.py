@@ -53,8 +53,12 @@ def asset(sdk, identifier, group, asset_type, status, surface, resource_type):
         - guard add asset --group internal.example.com --identifier 10.2.3.4 --surface internal
         - guard add asset --group https://example.com --identifier 'Example Web Application' --type webapplication
         - guard add asset --group my-project-id --identifier 'projects/my-proj/zones/us-central1-a/instances/vm1' --type gcpresource --resource-type 'compute.googleapis.com/Instance'
+        - guard add asset --group my-cluster --identifier 'default/my-deployment' --type k8sresource --resource-type 'k8s.io/Deployment'
         - guard add asset --group "my-custom-id" --identifier "any string here" --type generic
     """
+    cloud_types = {'gcpresource', 'awsresource', 'azureresource', 'k8sresource', 'cloudresource'}
+    if asset_type in cloud_types and not resource_type:
+        error(f'--resource-type is required for {asset_type} assets')
     if not identifier:
         identifier = group
     sdk.assets.add(group, identifier, asset_type, status, surface, resource_type=resource_type)
