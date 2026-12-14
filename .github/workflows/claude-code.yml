@@ -13,6 +13,6 @@ permissions:
 
 jobs:
   claude-code-action:
-    uses: praetorian-inc/public-workflows/.github/workflows/claude-code.yml@bea437fe87b9c4f67a891d7c6539e7bcdbe988e9  # v2.21.21
+    uses: praetorian-inc/public-workflows/.github/workflows/claude-code.yml@615200de4e6446ba9eed485e5f19ac8b2a524547  # v2.22.8
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
