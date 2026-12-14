@@ -35,10 +35,10 @@ def asset(sdk, identifier, group, asset_type, status, surface, resource_type):
     such as IP address. If no identifier is provided, the group will be used as the identifier.
 
     The type can be one of the following: asset, generic, addomain, repository, webapplication,
-    gcpresource, awsresource, azureresource.
+    gcpresource, awsresource, azureresource, k8sresource, cloudresource.
 
-    For cloud resource types (gcpresource, awsresource, azureresource), the --resource-type
-    flag is required. See cloud_resource_type.go for the full list of valid resource types.
+    For cloud resource types (gcpresource, awsresource, azureresource, k8sresource,
+    cloudresource), the --resource-type flag is required.
 
     \b
     Example assets:

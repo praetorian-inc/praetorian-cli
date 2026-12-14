@@ -459,6 +459,13 @@ KIND_TO_LABEL = {
     Kind.MONITOREDTECHNIQUE.value: Node.Label.MONITORED_TECHNIQUE,
     Kind.MONITOREVENT.value: Node.Label.MONITOR_EVENT,
 
+    # Cloud resource types
+    Kind.CLOUDRESOURCE.value: Node.Label.CLOUD_RESOURCE,
+    Kind.AWSRESOURCE.value: Node.Label.AWS_RESOURCE,
+    Kind.GCPRESOURCE.value: Node.Label.GCP_RESOURCE,
+    Kind.AZURERESOURCE.value: Node.Label.AZURE_RESOURCE,
+    Kind.K8SRESOURCE.value: Node.Label.K8S_RESOURCE,
+
     # Active Directory types
     Kind.ADOBJECT.value: Node.Label.ADOBJECT,
     Kind.ADUSER.value: Node.Label.ADUSER,
