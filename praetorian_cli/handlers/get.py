@@ -176,21 +176,6 @@ def definition(chariot, name, path, global_):
 
 @get.command()
 @cli_handler
-def webhook(chariot):
-    """ Get the webhook URL
-
-    \b
-    Example usage:
-        - guard get webhook
-    """
-    if chariot.webhook.get_record():
-        click.echo(chariot.webhook.get_url())
-    else:
-        click.echo('No existing webhook.')
-
-
-@get.command()
-@cli_handler
 @click.argument('key', required=True)
 def seed(chariot, key):
     """ Get seed details
