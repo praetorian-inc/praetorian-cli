@@ -228,15 +228,6 @@ class TestZCli:
 
         clean_test_entities(self.sdk, o)
 
-    def test_webhook_cli(self):
-        self.verify(f'delete webhook', ignore_stdout=True)
-
-        self.verify(f'add webhook', ['amazonaws.com/', '/hook/', 'https://'])
-        self.verify(f'get webhook', ['amazonaws.com/', '/hook/', 'https://'])
-        self.verify(f'add webhook', ['There is an existing webhook.'])
-        self.verify(f'delete webhook', ['Webhook successfully deleted.'])
-        self.verify(f'delete webhook', ['No webhook previously exists.'])
-
     def test_account_cli(self):
         o = make_test_values(lambda: None)
 
@@ -368,7 +359,6 @@ class TestZCli:
         self.verify('get file --help', ignore_stdout=True)
         self.verify('get definition --help', ignore_stdout=True)
         self.verify('get attribute --help', ignore_stdout=True)
-        self.verify('get webhook --help', ignore_stdout=True)
         self.verify('get seed --help', ignore_stdout=True)
         self.verify('get preseed --help', ignore_stdout=True)
         self.verify('get setting --help', ignore_stdout=True)
@@ -381,7 +371,6 @@ class TestZCli:
         self.verify('add job --help', ignore_stdout=True)
         self.verify('add file --help', ignore_stdout=True)
         self.verify('add definition --help', ignore_stdout=True)
-        self.verify('add webhook --help', ignore_stdout=True)
         self.verify('add seed --help', ignore_stdout=True)
         self.verify('add setting --help', ignore_stdout=True)
         self.verify('add configuration --help', ignore_stdout=True)
@@ -408,7 +397,6 @@ class TestZCli:
         self.verify('delete asset --help', ignore_stdout=True)
         self.verify('delete risk --help', ignore_stdout=True)
         self.verify('delete attribute --help', ignore_stdout=True)
-        self.verify('delete webhook --help', ignore_stdout=True)
         self.verify('delete seed --help', ignore_stdout=True)
         self.verify('delete setting --help', ignore_stdout=True)
         self.verify('delete configuration --help', ignore_stdout=True)

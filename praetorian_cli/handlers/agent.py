@@ -114,7 +114,7 @@ def start(sdk, allowed):
 
     The default profile exposes read-only query/list/get tools. Tools that
     return or manage secrets (accounts_*, credentials_*, integrations_*,
-    keys_*, webhook_*) are never matched by wildcard patterns — the default
+    keys_*) are never matched by wildcard patterns — the default
     profile included — and are only exposed by passing the exact tool name
     with -a (e.g. -a credentials_get). Opting in accounts_assume_role is
     higher-consequence than a read tool: it switches the session's tenant for
@@ -145,8 +145,8 @@ def start(sdk, allowed):
 def tools(sdk, allowed):
     """ Lists available mcp tools
 
-    Sensitive tools (accounts_*, credentials_*, integrations_*, keys_*,
-    webhook_*) never match wildcard patterns and appear only when named
+    Sensitive tools (accounts_*, credentials_*, integrations_*, keys_*)
+    never match wildcard patterns and appear only when named
     exactly with -a.
 
     \b

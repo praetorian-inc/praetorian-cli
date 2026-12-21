@@ -26,7 +26,7 @@ class Integrations:
         Retrieves integration connections such as cloud providers (amazon, gcp, azure), 
         source code managers (github, gitlab, bitbucket), vulnerability scanners (crowdstrike, 
         nessus, qualys), notification systems (slack, email, jira), and other security tools.
-        Filters out user accounts and settings entries.
+        Filters out user accounts, settings entries, and retired inbound webhook links.
 
         :param name_filter: Filter results by integration name (e.g., 'github', 'amazon', 'gcp', 'azure', 'crowdstrike', 'slack', 'jira')
         :type name_filter: str
@@ -39,9 +39,8 @@ class Integrations:
         """
         results, next_offset = self.api.search.by_key_prefix('#account#', offset, pages)
 
-        # filter out the user accounts and settings
-        results = [i for i in results if
-                   '@' not in i['member'] and i['member'] != 'settings' and i['member'] != 'settings-display-name']
+        results = [i for i in results if '@' not in i['member']
+                   and i['member'] not in ('settings', 'settings-display-name', 'hook')]
 
         # filter for integration names, such as 'github', 'amazon'
         if name_filter:
