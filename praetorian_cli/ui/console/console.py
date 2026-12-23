@@ -68,7 +68,7 @@ class GuardConsole(
         self.sdk = sdk
         self.console = Console(theme=AEGIS_RICH_THEME)
         self.colors = AEGIS_COLORS
-        self.context = EngagementContext(account=account)
+        self.context = EngagementContext(account=account or sdk.keychain.account)
 
         history_path = os.path.expanduser('~/.praetorian/console_history')
         os.makedirs(os.path.dirname(history_path), exist_ok=True)

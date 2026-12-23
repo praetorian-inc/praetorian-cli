@@ -1,10 +1,49 @@
 import json
+from dataclasses import dataclass
 from time import monotonic
 
 from praetorian_cli.sdk.entities.search import flatten_results
 
 
 TREE_CACHE_TTL_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class _ChatModels:
+    models: list[dict]
+    current: str
+
+    def find(self, model_id):
+        return next((row for row in self.models if row['id'] == model_id), None)
+
+    @classmethod
+    def from_response(cls, response):
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get('current'), str):
+            return None
+        rows = data.get('models')
+        if not isinstance(rows, list) or not rows:
+            return None
+        ids, aliases = set(), set()
+        for row in rows:
+            if not isinstance(row, dict):
+                return None
+            for key in ('id', 'shortName', 'name', 'description'):
+                value = _required_string(row.get(key), key)
+                if value != row[key] or not value.isprintable():
+                    return None
+            alias = row['shortName']
+            if row['id'] in ids or alias in aliases or ' ' in alias:
+                return None
+            ids.add(row['id'])
+            aliases.add(alias)
+        if rows[0]['id'] != 'default' or rows[0]['shortName'] != 'default':
+            return None
+        if data['current'] and data['current'] not in ids:
+            return None
+        return cls(rows, data['current'])
 
 
 class Conversations:
@@ -15,6 +54,23 @@ class Conversations:
     def __init__(self, api):
         self.api = api
         self._tree_cache = {}
+
+    def _chat_models(self, conversation_id):
+        response = self.api.chariot_request(
+            'GET', self.api.url('/planner/models'),
+            params={'conversationId': conversation_id} if conversation_id else {},
+        )
+        return _ChatModels.from_response(response)
+
+    def _save_chat_model(self, conversation_id, model):
+        response = self.api.chariot_request(
+            'PUT', self.api.url('/planner/models'),
+            json={
+                'conversationId': _required_string(conversation_id, 'conversation ID'),
+                'model': _required_string(model, 'model', strip=False),
+            },
+        )
+        return _ChatModels.from_response(response)
 
     def list(self, scope='user', offset=None, pages=100000) -> tuple:
         """List conversations, most recent first.
