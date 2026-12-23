@@ -1,5 +1,4 @@
 """Offline tests for publishing file references only after a successful S3 upload."""
-import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,6 +7,7 @@ import requests
 
 from praetorian_cli.sdk.chariot import Chariot
 from praetorian_cli.sdk.model.globals import DEFAULT_HTTP_TIMEOUT
+from praetorian_cli.sdk.test.http_responses import response
 
 
 @pytest.fixture
@@ -16,13 +16,6 @@ def upload_client(tmp_path):
     path.write_bytes(b'synthetic upload contents')
     keychain = SimpleNamespace(base_url=lambda: 'https://api.example.test', headers=lambda: {})
     return Chariot(keychain), path
-
-
-def response(status=200, body=None):
-    result = requests.Response()
-    result.status_code = status
-    result._content = json.dumps(body).encode() if body is not None else b''
-    return result
 
 
 @pytest.mark.parametrize('private', [False, True])

@@ -3,14 +3,19 @@
 import json
 import os
 import time
-from typing import Optional
+from contextlib import ExitStack, contextmanager
+from typing import NamedTuple, Optional
 
-from prompt_toolkit.formatted_text import HTML
+import requests
+from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import FormattedText
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 
+from praetorian_cli.sdk.exceptions import AuthenticationError, ConfigurationError
 from praetorian_cli.ui.aegis.theme import PRIMARY_RED, COMPLEMENTARY_GOLD
+from praetorian_cli.ui.console.commands.marcus_models import MarcusHistory, prompt_options, select_model
 from praetorian_cli.ui.conversation.approvals import (
     APPROVAL_POLL_INTERVAL_SECONDS,
     prompt_endpoint_approval,
@@ -21,6 +26,33 @@ from praetorian_cli.ui.conversation.endpoint_status import (
     endpoint_status_fingerprint,
     format_endpoint_execution_status,
 )
+
+
+_REQUEST_FAILED = 'This request could not be completed.'
+_AUTH_FAILED = 'Authentication failed. Check your credentials and sign in again.'
+_NETWORK_FAILED = 'Could not connect to Guard. Check your network connection.'
+_NO_MODEL_UI = object()
+_RECOVERY = 'Use /model to choose another.'
+_UNAVAILABLE = f'This choice is unavailable. {_RECOVERY}'
+_PROVIDER_ERRORS = (
+    f'Claude Opus 4.6 is unavailable because its provider is turned off. {_RECOVERY}',
+    f'GPT-5.4 is unavailable because its provider is turned off. {_RECOVERY}',
+)
+_AI_DISABLED = {'error': 'AI inference features are disabled for this account'}
+
+
+class _MarcusContext(NamedTuple):
+    identity: tuple
+    conversation_id: str | None
+    operator: str | None
+
+
+def _response_body(response):
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
 
 
 class MarcusCommands:
@@ -47,9 +79,116 @@ class MarcusCommands:
                 border_style=self.colors['primary'],
             ))
 
+    def _prepare_marcus_account(self):
+        try:
+            if self.context.operator_chat and self.context.operator_chat != self._marcus_context():
+                self.context.clear_conversation()
+                self.console.print('The account changed. Start a new conversation.', style='error')
+                return False
+            if not self.context.account:
+                self.context.account = self.sdk.keychain.load().account
+        except (AuthenticationError, ConfigurationError):
+            self.console.print(_AUTH_FAILED, style='error')
+            return False
+        if self.context.account != self.sdk.keychain.account:
+            self.console.print('The account changed. Select the account again.', style='error')
+            return False
+        return True
+
+    def _marcus_context(self):
+        keychain = self.sdk.keychain
+        identity = (
+            id(self.sdk), id(self.sdk.session), id(keychain), keychain.profile, keychain.account,
+            self.context.account, self.context.scope,
+        )
+        operator = self.sdk.accounts.login_principal() if self.context.operator_chat else None
+        return _MarcusContext(identity, self.context.conversation_id, operator)
+
+    def _marcus_models(self, context):
+        if self.context.operator_chat or context != self._marcus_context():
+            return None
+        if self.context.account and self.context.account != self.sdk.keychain.account:
+            return None
+        try:
+            choices = self.sdk.conversations._chat_models(self.context.conversation_id)
+        except Exception:
+            return None
+        return choices if context == self._marcus_context() else None
+
+    def _model_failure(self, context, current, *, error=None):
+        choices = self._marcus_models(context) if current is not _NO_MODEL_UI else None
+        message = _REQUEST_FAILED
+        if choices:
+            message = _UNAVAILABLE
+            if error in _PROVIDER_ERRORS:
+                message = error
+            elif error is None and current and choices.current == current['id']:
+                message = f'{choices.find(choices.current)["name"]} could not answer. {_RECOVERY}'
+        if context == self._marcus_context():
+            self.console.print(message, style='error', markup=False)
+
+    def _confirm_model(self, context, model):
+        choices = self._marcus_models(context)
+        if not choices:
+            return
+        if model and choices.current == model:
+            name = choices.find(model)['name']
+            self.console.print(f'Switched to {name}.', markup=False)
+        else:
+            self.console.print(f'[error]Could not confirm the change. {_RECOVERY}[/error]')
+
+    def _save_model(self, context, model):
+        with self.console.status('Saving…', spinner_style=self.colors['primary']):
+            try:
+                saved = self.sdk.conversations._save_chat_model(self.context.conversation_id, model)
+            except Exception:
+                saved = None
+        acknowledged = saved and saved.current == model
+        self._confirm_model(context, model if acknowledged else None)
+
+    def _pick_model(self, context, pending, args):
+        choices = self._marcus_models(context)
+        if not choices:
+            self.console.print('[dim]Unknown command.[/dim]')
+            return pending
+        if args:
+            row = next((row for row in choices.models if args == [row['shortName']]), None)
+            if not row:
+                self.console.print('[warning]Use one listed short name.[/warning]')
+                return pending
+        else:
+            row = select_model(
+                choices.models, pending or choices.current, lambda: context == self._marcus_context(),
+            )
+            if not row or context != self._marcus_context():
+                return pending
+            choices = self._marcus_models(context)
+            row = choices.find(row['id']) if choices else None
+            if not row:
+                self.console.print(_UNAVAILABLE if choices else 'Access denied.', style='error')
+                return pending
+        if self.context.conversation_id:
+            self._save_model(context, row['id'])
+            return None
+        self.console.print(f'{row["name"]} (pending)', markup=False)
+        return row['id']
+
+    def _prompt_marcus(self, context, history, choices, current, pending):
+        def is_current():
+            return context == self._marcus_context()
+
+        def prompt():
+            fragments = FormattedText([(f'fg:{COMPLEMENTARY_GOLD}', 'marcus')])
+            if current and is_current():
+                suffix = ' (pending)' if pending else ''
+                fragments.append(('dim', f' {current["name"]}{suffix}'))
+            fragments.append((f'fg:{PRIMARY_RED}', ' > '))
+            return fragments
+
+        session = PromptSession(history=history)
+        return session.prompt(prompt, **prompt_options(session, choices, is_current)).strip()
+
     def _cmd_marcus(self, args):
-        """Marcus subcommands or multi-turn conversation mode."""
-        # Handle subcommands: marcus read, marcus ingest, marcus do
         if args and args[0].lower() == 'read':
             self._marcus_read(args[1:])
             return
@@ -68,115 +207,185 @@ class MarcusCommands:
         if args and args[0] == '--query':
             self.context.mode = 'query'
 
-        self.console.print(f'[primary]Entering conversation mode[/primary] [dim](type "/back" to return)[/dim]')
-        self.console.print(
-            '[dim]Commands: /back, /new, /query, /agent, /stop, '
-            'or send guidance while Marcus works[/dim]'
-        )
-        self.console.print(f'[dim]Context: {self.context.summary()}[/dim]')
-        if not self.context.account:
-            self.console.print(f'[warning]No account set -- Marcus will query your personal account. Use "set account <email>" first.[/warning]')
-        self.console.print()
-
+        if not self._prepare_marcus_account():
+            return
+        self.console.print('[primary]Entering conversation mode[/primary] [dim](type "/back" to return)[/dim]')
+        previous = None
+        show_help = False
         while True:
+            context = self._marcus_context()
+            choices = self._marcus_models(context)
+            commands = '/back, /new, /query, /agent, /stop'
+            if choices:
+                commands += ', /model'
+            if previous is None:
+                self.console.print(f'[dim]Commands: {commands}, or send guidance while Marcus works[/dim]')
+                self.console.print(f'[dim]Context: {self.context.summary()}[/dim]')
+                if not self.sdk.keychain.account:
+                    self.console.print('[warning]No account set -- Marcus will query your personal account. Use "set account <email>" first.[/warning]')
+                self.console.print()
+            elif show_help:
+                self.console.print(f'[dim]Unknown command. Use {commands}[/dim]')
+                show_help = False
+            if previous != context:
+                if previous is None or previous.identity != context.identity or previous.conversation_id:
+                    history = MarcusHistory()
+                pending = None
+            previous = context
+            current = choices.find(pending or choices.current) if choices else None
             try:
-                marcus_prompt = HTML(
-                    f'<style fg="{COMPLEMENTARY_GOLD}" bg="">marcus</style>'
-                    f' <style fg="{PRIMARY_RED}" bg="">&gt;</style> '
-                )
-                user_input = self.session.prompt(marcus_prompt).strip()
+                user_input = self._prompt_marcus(context, history, choices, current, pending)
             except (KeyboardInterrupt, EOFError):
                 break
 
             if not user_input:
                 continue
 
-            # Slash commands for conversation control
+            command, *arguments = user_input.split()
+            if command.lower() in ('/back', '/exit', '/quit'):
+                break
+            if context != self._marcus_context():
+                continue
+
             if user_input.startswith('/'):
-                slash_cmd = user_input[1:].lower().split()[0] if user_input[1:] else ''
-                if slash_cmd in ('back', 'quit', 'exit'):
-                    break
+                slash_cmd = command[1:].lower()
+                if slash_cmd == 'model' and choices:
+                    pending = self._pick_model(context, pending, arguments)
                 elif slash_cmd == 'new':
+                    pending = None
+                    history = MarcusHistory()
                     self.context.clear_conversation()
                     self.console.print('[success]New conversation started[/success]')
-                    continue
                 elif slash_cmd in ('query', 'agent'):
                     self.context.mode = slash_cmd
                     self.console.print(f'[success]Switched to {slash_cmd} mode[/success]')
-                    continue
                 elif slash_cmd == 'stop':
                     self._stop_marcus()
-                    continue
                 else:
-                    self.console.print(
-                        f'[dim]Unknown command: /{slash_cmd}. '
-                        'Use /back, /new, /query, /agent, /stop[/dim]'
-                    )
-                    continue
+                    show_help = True
+                continue
 
-            # Everything else is sent to Marcus as a message
             message = self.context.apply_scope_to_message(user_input)
-            response_text = self._send_to_marcus(message)
+            if pending and not current:
+                self.console.print(_UNAVAILABLE if choices else 'Access denied.', style='error')
+                continue
+            response_text = self._send_to_marcus(
+                message, model=pending, current=current if choices else _NO_MODEL_UI,
+            )
             if response_text:
                 self.console.print(Markdown(response_text))
                 self.console.print()
 
         self.console.print('[dim]Returned to console.[/dim]')
 
-    def _send_to_marcus(self, message: str) -> Optional[str]:
-        """Send message to Marcus and poll for response with live tool output."""
+    @contextmanager
+    def _operator_scope(self):
+        keychain = self.sdk.keychain
+        saved_account = keychain.account
+        try:
+            keychain.account = None
+            yield
+        finally:
+            if keychain.account is None:
+                keychain.account = saved_account
+            if self.context.operator_chat and self.context.operator_chat != self._marcus_context():
+                self.context.clear_conversation()
+
+    @contextmanager
+    def _conversation_scope(self):
+        with ExitStack() as scopes:
+            if self.context.operator_chat:
+                scopes.enter_context(self._operator_scope())
+            yield scopes
+
+    def _post_marcus(self, payload):
         url = self.sdk.url('/planner')
+        with self.console.status('Sending...', spinner='dots', spinner_style=self.colors['primary']):
+            return self.sdk.chariot_request('POST', url, json=payload)
+
+    def _send_to_marcus(
+        self, message: str, *, model: str | None = None, current=_NO_MODEL_UI,
+    ) -> Optional[str]:
+        try:
+            if not self._prepare_marcus_account():
+                return None
+            with self._conversation_scope() as scopes:
+                return self._send_marcus_turn(message, model, current, scopes)
+        except (AuthenticationError, ConfigurationError):
+            self.console.print(_AUTH_FAILED, style='error')
+        except requests.RequestException:
+            self.console.print(_NETWORK_FAILED, style='error')
+        except Exception:
+            self.console.print(_REQUEST_FAILED, style='error')
+        return None
+
+    def _send_marcus_turn(self, message, model, current, scopes):
+        context = self._marcus_context()
         payload = {'message': message, 'mode': self.context.mode}
+        last_key = ''
         if self.context.conversation_id:
             payload['conversationId'] = self.context.conversation_id
-
-        with self.console.status('Sending...', spinner='dots', spinner_style=self.colors['primary']):
-            response = self.sdk.chariot_request('POST', url, json=payload)
-
-        # If AI is disabled on the impersonated account, retry as the Praetorian user
-        if response.status_code == 403 and self.context.account:
-            login_user = self.sdk.accounts.login_principal()
-            if login_user and login_user.endswith('@praetorian.com'):
-                self.console.print(f'[dim]AI not enabled on this account -- routing through {login_user}[/dim]')
-                # Temporarily clear impersonation for the AI call
-                saved_account = self.sdk.keychain.account
-                self.sdk.keychain.account = None
-                # Add engagement context to the message so Marcus queries the right data
-                if self.context.account not in message:
-                    message = f'[Context: querying data for account {self.context.account}] {message}'
-                payload['message'] = message
-                if self.context.conversation_id:
-                    payload.pop('conversationId', None)
-                    self.context.conversation_id = None
-                with self.console.status('Sending via Praetorian account...', spinner='dots', spinner_style=self.colors['primary']):
-                    response = self.sdk.chariot_request('POST', url, json=payload)
-                self.sdk.keychain.account = saved_account
-
-        if not response.ok:
-            self.console.print(f'[error]API error: {response.status_code} - {response.text}[/error]')
-            return None
-
-        result = response.json()
-        if not self.context.conversation_id and 'conversation' in result:
-            self.context.conversation_id = result['conversation'].get('uuid')
-
-        # Snapshot existing messages so we only process NEW ones from this request
-        last_key = ''
-        try:
             existing, _ = self.sdk.search.by_key_prefix(
                 f'#message#{self.context.conversation_id}#', user=True
             )
-            if existing:
-                last_key = max(m.get('key', '') for m in existing)
-        except Exception:
-            pass
+            last_key = max((m.get('key', '') for m in existing), default='')
+        elif model:
+            payload['model'] = model
 
-        # Poll for response -- show tool calls live
-        max_wait = 180
-        deadline = time.monotonic() + max_wait
+        if context != self._marcus_context():
+            return None
+        response = self._post_marcus(payload)
+        if context != self._marcus_context():
+            return None
+        result = _response_body(response)
+        owner = None
+        if (
+            response.status_code == 403 and result == _AI_DISABLED
+            and not model and not context.conversation_id
+            and self.context.account and self.sdk.is_praetorian_user()
+        ):
+            login = self.sdk.accounts.login_principal()
+            if not login or context != self._marcus_context():
+                return None
+            self.console.print(f'[dim]AI not enabled on this account -- routing through {login}[/dim]')
+            if self.context.account not in message:
+                message = f'[Context: querying data for account {self.context.account}] {message}'
+            owner = context._replace(operator=login)
+            scopes.enter_context(self._operator_scope())
+            context = self._marcus_context()
+            response = self._post_marcus({**payload, 'message': message})
+            if context != self._marcus_context() or login != self.sdk.accounts.login_principal():
+                return None
+            result = _response_body(response)
+            current = _NO_MODEL_UI
+        if response.status_code == 409 and result.get('code') == 'selection_unavailable':
+            self._model_failure(context, current, error=result.get('error', ''))
+            return None
+        if response.status_code != 200:
+            messages = {401: _AUTH_FAILED, 403: 'Access denied.'}
+            self.console.print(messages.get(response.status_code, _REQUEST_FAILED), style='error')
+            return None
+
+        if not self.context.conversation_id:
+            conversation = result.get('conversation')
+            conversation_id = conversation.get('uuid') if isinstance(conversation, dict) else None
+            if not isinstance(conversation_id, str) or not conversation_id.strip():
+                self.console.print('[error]Could not start the conversation.[/error]')
+                return None
+            self.context.conversation_id = conversation_id
+            if owner:
+                self.context.operator_chat = owner._replace(conversation_id=conversation_id)
+            context = self._marcus_context()
+            if model:
+                self._confirm_model(context, model)
+
+        return self._poll_marcus(context, last_key, current)
+
+    def _poll_marcus(self, context, last_key, current):
+        deadline = time.monotonic() + 180
         pending_tool = None
-        tool_log = []  # Store all tool calls/responses for this interaction
-        seen_tool_keys = set()  # Track which tool messages we displayed live
+        tool_log = []
+        seen_tool_keys = set()
         handled_interactions = set()
         next_interaction_poll = time.monotonic()
         next_endpoint_status_poll = time.monotonic()
@@ -186,10 +395,14 @@ class MarcusCommands:
         self.console.print(f'[dim]Thinking...[/dim]{acct_label}', end='')
 
         while time.monotonic() < deadline:
+            if context != self._marcus_context():
+                return None
             try:
                 messages, _ = self.sdk.search.by_key_prefix(
                     f'#message#{self.context.conversation_id}#', user=True
                 )
+                if context != self._marcus_context():
+                    return None
                 new_msgs = sorted(
                     [m for m in messages if m.get('key', '') > last_key],
                     key=lambda x: x.get('key', '')
@@ -202,8 +415,7 @@ class MarcusCommands:
 
                     if role == 'chariot':
                         if pending_tool:
-                            self.console.print()  # newline after tool output
-                        # Retroactively show any tool calls we missed during polling
+                            self.console.print()
                         missed = [t for t in tool_log if t['key'] not in seen_tool_keys]
                         if missed:
                             self.console.print()
@@ -215,8 +427,11 @@ class MarcusCommands:
                                     if summary:
                                         self.console.print(f' [dim]-- {summary}[/dim]', end='')
                                     self.console.print(f' [success]done[/success]')
-                        # Save tool log for "show tools" command
                         self._last_tool_log = tool_log
+                        if msg.get('status') == 'failed' and content == _REQUEST_FAILED:
+                            self.console.print()
+                            self._model_failure(context, current)
+                            return None
                         return content
                     elif role == 'tool call':
                         tool_name = self._parse_tool_name(content, msg)
@@ -233,9 +448,7 @@ class MarcusCommands:
                         result_summary = self._parse_tool_result(content)
                         inferred = self._infer_tool_from_response(content)
                         tool_log.append({'role': role, 'name': inferred, 'content': content, 'summary': result_summary, 'key': msg.get('key', '')})
-                        # Retroactively fix the pending tool name if we inferred one
                         if inferred and pending_tool == 'tool':
-                            # Rewrite the line: clear current and reprint with inferred name
                             self.console.print(f'\r  [dim]->[/dim] [accent]{inferred}[/accent]', end='')
                         if result_summary:
                             self.console.print(f' [dim]-- {result_summary}[/dim]', end='')
@@ -244,6 +457,8 @@ class MarcusCommands:
                         if self.context.verbose:
                             self._print_verbose_tool_response(content)
                         pending_tool = None
+            except (AuthenticationError, ConfigurationError, requests.RequestException):
+                raise
             except Exception:
                 pass
 
@@ -328,9 +543,12 @@ class MarcusCommands:
             self.console.print('[warning]No active Marcus conversation[/warning]')
             return
         try:
-            self.sdk.conversations.stop(self.context.conversation_id)
-        except Exception as exc:
-            self.console.print(f'[error]Unable to stop Marcus: {exc}[/error]')
+            if not self._prepare_marcus_account():
+                return
+            with self._conversation_scope():
+                self.sdk.conversations.stop(self.context.conversation_id)
+        except Exception:
+            self.console.print('[error]Unable to stop Marcus.[/error]')
             return
         self.console.print('[success]Stop requested for Marcus and child work[/success]')
 
