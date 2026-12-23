@@ -1,25 +1,33 @@
 from collections.abc import Callable
+from textwrap import fill
 
 from prompt_toolkit import Application, PromptSession
 from prompt_toolkit.application import get_app, get_app_session
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition, has_completions
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, ScrollOffsets, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.processors import AfterInput
+from prompt_toolkit.utils import get_cwidth
 
 
 _REFRESH_INTERVAL = 0.25
 
 
-def _row(row, width):
+def _row(row, width, *, columns=None, prefix=0):
+    alias = f'{row["shortName"]:<{width}}  '
+    name = row['name']
+    detail = f' · {row["description"]}'
+    indent = prefix + get_cwidth(alias)
+    if columns and columns - indent >= get_cwidth(name):
+        wrapped = fill(name + detail, width=columns - indent, break_on_hyphens=False)
+        detail = wrapped[len(name):].replace('\n', '\n' + ' ' * indent)
     return FormattedText([
-        ('', f'{row["shortName"]:<{width}}  {row["name"]}'),
-        ('dim', f' · {row["description"]}'),
+        ('', alias + name),
+        ('dim', detail),
     ])
 
 
@@ -127,24 +135,34 @@ def select_model(models: list[dict], current: str, is_current: Callable[[], bool
 
     def rows():
         fragments = FormattedText()
+        columns = get_app().output.get_size().columns
         for index, row in enumerate(models):
             if index:
                 fragments.append(('', '\n'))
+            if index == selected:
+                fragments.append(('[SetCursorPosition]', ''))
+            number = f' {index + 1}. '
             fragments.append(('bold', cursor if index == selected else ' '))
-            fragments.append(('dim', f' {index + 1}. '))
+            fragments.append(('dim', number))
             mark = check if row['id'] == current else ' ' * len(check)
             fragments.append(('fg:ansigreen', mark + ' '))
-            fragments.extend(_row(row, width))
+            prefix = get_cwidth(cursor + number + mark + ' ')
+            fragments.extend(_row(row, width, columns=columns, prefix=prefix))
         return fragments
 
-    body = FormattedTextControl(
-        rows, focusable=True, show_cursor=False,
-        get_cursor_position=lambda: Point(x=0, y=selected),
-    )
-    footer = '↑/↓ to navigate · Enter to save · Esc to cancel'
+    def footer():
+        commands = ['↑/↓ to navigate', 'Enter to save', 'Esc to cancel']
+        columns = get_app().output.get_size().columns
+        if columns >= len(' · '.join(commands)):
+            return ' · '.join(commands)
+        if columns >= len(' · '.join(commands[1:])):
+            return commands[0] + '\n' + ' · '.join(commands[1:])
+        return '\n'.join(commands)
+
+    body = FormattedTextControl(rows, focusable=True, show_cursor=False)
     picker = HSplit([
         Window(FormattedTextControl('Select model', style='bold'), height=1),
-        Window(body, wrap_lines=True, dont_extend_height=True),
+        Window(body, wrap_lines=True, dont_extend_height=True, scroll_offsets=ScrollOffsets(bottom=1)),
         Window(FormattedTextControl(footer, style='dim'), wrap_lines=True, dont_extend_height=True),
     ])
     layout = Layout(ConditionalContainer(picker, filter=Condition(is_current)), focused_element=body)

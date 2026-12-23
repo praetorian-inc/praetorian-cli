@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+import requests
 from click.testing import CliRunner
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import create_app_session, get_app
 from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import to_formatted_text
 from prompt_toolkit.formatted_text.utils import fragment_list_to_text
@@ -17,6 +19,7 @@ from prompt_toolkit.output import DummyOutput
 
 from praetorian_cli.handlers import agent, cli_decorators
 from praetorian_cli.sdk.chariot import Chariot
+from praetorian_cli.sdk.exceptions import AuthenticationError
 from praetorian_cli.sdk.keychain import Keychain
 from praetorian_cli.sdk.test.http_responses import response
 from praetorian_cli.ui.console.commands import marcus
@@ -108,6 +111,13 @@ def chat(monkeypatch, tmp_path):
         )
 
 
+def test_visibility_console_account_applies_before_marcus(chat, monkeypatch):
+    chat.request.return_value = response(body={})
+    invoke_console(chat.sdk, monkeypatch, 'assets\r', 'chosen@example.test')
+
+    assert chat.accounts == ['chosen@example.test']
+
+
 @pytest.mark.parametrize('account, current, rows, name', [
     (ACCOUNT, 'tier:b', STANDARD, 'GPT-5.4'),
     (None, 'default', [dict(DEFAULT, name='GPT-5.4'), GPT], 'GPT-5.4'),
@@ -116,6 +126,8 @@ def chat(monkeypatch, tmp_path):
 ], ids=['override', 'sdk-account', 'server-granted', 'unavailable'])
 def test_visibility_follows_server_for_active_account(chat, account, current, rows, name):
     chat.context.account = account
+    if account is None:
+        chat.sdk.keychain.account = 'previous@example.test'
     chat.request.return_value = catalog(current, rows)
 
     output = chat.run('/unknown')
@@ -296,9 +308,11 @@ def test_picker_open_prompt_hides_hint_label_and_completions_on_session_change(c
     assert not writes(chat)
 
 
-def test_picker_session_change_before_enter_discards_choice(chat):
+def picker_down_enter(chat, *, size=None, on_open=None):
     frames = []
     terminal = DummyOutput()
+    if size:
+        terminal.get_size = lambda: size
 
     def render():
         app = get_app()
@@ -306,8 +320,8 @@ def test_picker_session_change_before_enter_discards_choice(chat):
             return
         frames.append(rendered_text(app))
         if len(frames) == 1:
-            chat.sdk.session = object()
-            chat.request.return_value = response(403, DENIED)
+            if on_open:
+                on_open()
             pipe.send_text('\x1b[B')
         else:
             pipe.send_text('\r')
@@ -315,6 +329,39 @@ def test_picker_session_change_before_enter_discards_choice(chat):
     terminal.flush = render
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=terminal):
         output = chat.run('/model')
+    return frames, output
+
+
+@pytest.mark.parametrize('columns, rows', [(44, 16), (80, 16), (44, 6)])
+def test_picker_navigation_at_terminal_size(chat, columns, rows):
+    chat.request.return_value = catalog('tier:a', [
+        DEFAULT, dict(OPUS, description='Complex reasoning and analysis'),
+        dict(GPT, description='Detailed answers and coding'),
+    ])
+
+    frames, _ = picker_down_enter(chat, size=Size(rows=rows, columns=columns))
+    before, after = frames[:2]
+
+    assert writes(chat) == [call('PUT', MODELS, json={'conversationId': CHAT, 'model': 'tier:b'})]
+    assert '❯ 2. ✓ opus' in before and '❯ 3.   gpt' in after
+    assert 'Esc to cancel' in before and 'Esc to cancel' in after
+    if rows == 16:
+        assert '2. ✓ opus' in after
+        if columns == 44:
+            assert re.search(r'Complex *\n {16}reasoning and analysis', after)
+            assert re.search(r'Detailed answers *\n {16}and coding', after)
+        else:
+            assert 'Claude Opus 4.6 · Complex reasoning and analysis' in after
+            assert 'GPT-5.4 · Detailed answers and coding' in after
+            assert '↑/↓ to navigate · Enter to save · Esc to cancel' in after
+
+
+def test_picker_session_change_before_enter_discards_choice(chat):
+    def change_session():
+        chat.sdk.session = object()
+        chat.request.return_value = response(403, DENIED)
+
+    frames, output = picker_down_enter(chat, on_open=change_session)
 
     assert 'Select model' in frames[0] and GPT['name'] in frames[0]
     for text in ('Select model', OPUS['name'], GPT['name'], 'Enter to save'):
@@ -333,19 +380,26 @@ def test_picker_rejects_extra_or_unknown_arguments_before_saving(chat):
     ]
 
 
-@pytest.mark.parametrize('staff', [True, False], ids=['staff', 'customer'])
-@pytest.mark.parametrize('term', ['dumb', 'xterm-256color'])
-def test_picker_commands_never_reach_history_or_chat(chat, monkeypatch, tmp_path, staff, term):
-    monkeypatch.setenv('TERM', term)
-    remembered = []
+@pytest.fixture
+def prompt_history(monkeypatch):
+    history = SimpleNamespace(before=[], remembered=[])
     prompt = PromptSession.prompt
 
     def record_history(session, *args, **kwargs):
+        history.before.append(session.history.get_strings())
         line = prompt(session, *args, **kwargs)
-        remembered.extend(session.history.get_strings())
+        history.remembered.extend(session.history.get_strings())
         return line
 
     monkeypatch.setattr(PromptSession, 'prompt', record_history)
+    return history
+
+
+@pytest.mark.parametrize('staff', [True, False], ids=['staff', 'customer'])
+@pytest.mark.parametrize('term', ['dumb', 'xterm-256color'])
+def test_picker_commands_never_reach_history_or_chat(chat, monkeypatch, tmp_path, staff, term, prompt_history):
+    monkeypatch.setenv('TERM', term)
+    remembered = prompt_history.remembered
     if not staff:
         chat.request.return_value = response(403, DENIED)
     result = invoke_console(chat.sdk, monkeypatch, 'marcus\r/model gpt\r/query\r/agent\r/back\r', ACCOUNT)
@@ -368,7 +422,7 @@ def test_picker_commands_never_reach_history_or_chat(chat, monkeypatch, tmp_path
 def planner(chat, monkeypatch):
     state = SimpleNamespace(
         lookup=catalog(), put=Mock(), post=Mock(),
-        before_write=[], messages=[], reads=[],
+        before_write=[], messages=[], reads=[], read_accounts=[],
     )
 
     def request(method, url, **kwargs):
@@ -379,6 +433,7 @@ def planner(chat, monkeypatch):
 
     def read_messages(prefix, **kwargs):
         state.reads.append((prefix, state.post.call_count))
+        state.read_accounts.append(chat.sdk.keychain.account)
         return list(state.messages), None
 
     chat.request.side_effect = request
@@ -484,8 +539,8 @@ def test_persistence_late_ack_is_private(chat, planner, change):
     assert not suggestions(chat.completers[-1], '/model ')
 
 
-@pytest.mark.parametrize('mode', ['agent', 'query'])
-def test_persistence_pending_submitted_once_on_creation(chat, planner, mode):
+@pytest.fixture
+def new_chat(chat, planner):
     chat.context.conversation_id = None
 
     def accept():
@@ -497,6 +552,22 @@ def test_persistence_pending_submitted_once_on_creation(chat, planner, mode):
         return response(body={'conversation': {'uuid': CHAT}})
 
     planner.post.side_effect = accept
+    return accept
+
+
+def test_persistence_history_survives_creation_until_new(chat, new_chat, prompt_history):
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        pipe.send_text('/model gpt\rFirst\r/new\r/back\r')
+        chat.console._cmd_marcus([])
+
+    assert 'Reply 1' in chat.output.getvalue()
+    assert 'First' in prompt_history.before[2]
+    assert 'First' not in prompt_history.before[3]
+    assert '/model gpt' not in prompt_history.remembered
+
+
+@pytest.mark.parametrize('mode', ['agent', 'query'])
+def test_persistence_pending_submitted_once_on_creation(chat, planner, mode, new_chat):
     output = chat.run(f'/{mode}', '/model gpt', 'First', 'Second')
 
     assert chat.request.call_args_list[0] == call('GET', MODELS, params={})
@@ -657,6 +728,77 @@ def test_failure_immediate_terminal_event_or_ordinary_reply(chat, planner, acces
     if access == 'revoked':
         assert 'GPT-5.4' in chat.prompts[-2] and 'GPT-5.4' not in chat.prompts[-1]
         assert 'GPT-5.4' not in output[len(planner.before_write[0]):]
+
+
+@pytest.mark.parametrize('failure', ['terminal', '409'])
+def test_failure_ask_keeps_model_errors_generic(chat, planner, failure):
+    def fail():
+        if failure == '409':
+            return response(409, UNAVAILABLE)
+        planner.messages.append({
+            'key': f'#message#{CHAT}#1', 'role': 'chariot', 'status': 'failed', 'content': FAILED,
+        })
+        return response(body={'conversation': {'uuid': CHAT}})
+
+    planner.post.side_effect = fail
+    chat.console._cmd_ask(['Hello'])
+    output = chat.output.getvalue()
+
+    assert writes(chat) == [call('POST', PLANNER, json={
+        'conversationId': CHAT, 'message': 'Hello', 'mode': 'agent',
+    })]
+    assert chat.context.conversation_id == CHAT
+    assert any(count for _, count in planner.reads) == (failure == 'terminal')
+    assert FAILED in output
+    assert all(text not in output for text in ('/model', 'GPT-5.4', 'provider', 'unavailable'))
+
+
+@pytest.mark.parametrize('reply, category', [
+    (AuthenticationError('private /model GPT-5.4'), r'authenticat|credential|sign in|log in'),
+    (response(401, {'error': 'private /model GPT-5.4'}), r'authenticat|credential|sign in|log in'),
+    (requests.ConnectionError('private /model GPT-5.4'), r'connect|network|transport'),
+], ids=['credentials', '401', 'connection'])
+def test_failure_ask_distinguishes_safe_errors(chat, planner, reply, category):
+    planner.post.side_effect = [reply]
+    chat.console._cmd_ask(['Hello'])
+    output = chat.output.getvalue()
+
+    assert len(writes(chat)) == 1 and chat.context.conversation_id == CHAT
+    assert all(text not in output for text in ('private', '/model', 'GPT-5.4'))
+    assert re.search(category, output, re.I)
+
+
+@pytest.mark.parametrize('change', ['none', 'profile', 'account'])
+def test_failure_successful_fallback_scopes_followup(chat, planner, new_chat, change):
+    def post():
+        if planner.post.call_count == 1:
+            return response(403, AI_DISABLED)
+        if planner.post.call_count > 2 and change != 'none':
+            return response(403, DENIED)
+        return new_chat()
+
+    planner.post.side_effect = post
+    chat.console._cmd_ask(['First'])
+    assert chat.context.conversation_id == CHAT and 'Reply 2' in chat.output.getvalue()
+    assert chat.sdk.keychain.account == ACCOUNT
+    first_reads = len(planner.reads)
+    if change == 'profile':
+        chat.sdk.keychain.profile = 'different'
+    elif change == 'account':
+        chat.context.account = chat.sdk.keychain.account = 'other@example.test'
+    chat.console._cmd_ask(['Second'])
+
+    posts = [(account, req.kwargs['json']) for account, req in zip(chat.accounts, chat.request.call_args_list)
+             if req.args[0] == 'POST']
+    assert [account for account, _ in posts[:2]] == [ACCOUNT, None]
+    if change == 'none':
+        assert len(posts) == 3 and posts[2][0] is None
+        assert posts[2][1]['conversationId'] == CHAT and 'Second' in posts[2][1]['message']
+        assert 'Reply 3' in chat.output.getvalue() and chat.sdk.keychain.account == ACCOUNT
+    else:
+        assert all(account and 'conversationId' not in body for account, body in posts[2:])
+        assert not planner.reads[first_reads:]
+    assert all(account is None for account in planner.read_accounts)
 
 
 def test_failure_explicit_ai_disabled_preserves_ordinary_new_chat_fallback(chat, planner):

@@ -15,10 +15,12 @@ class EngagementContext:
     active_tool_config: Optional[Dict[str, Any]] = None
     target: Optional[str] = None
     verbose: bool = False
+    operator_chat: tuple | None = field(default=None, repr=False)
 
     def clear_conversation(self):
         self.conversation_id = None
         self.active_agent = None
+        self.operator_chat = None
 
     def clear_tool(self):
         self.active_tool = None

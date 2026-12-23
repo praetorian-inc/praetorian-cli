@@ -3,14 +3,17 @@
 import json
 import os
 import time
-from typing import Optional
+from contextlib import ExitStack, contextmanager
+from typing import NamedTuple, Optional
 
+import requests
 from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import FormattedText
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 
+from praetorian_cli.sdk.exceptions import AuthenticationError, ConfigurationError
 from praetorian_cli.ui.aegis.theme import PRIMARY_RED, COMPLEMENTARY_GOLD
 from praetorian_cli.ui.console.commands.marcus_models import MarcusHistory, prompt_options, select_model
 from praetorian_cli.ui.conversation.approvals import (
@@ -26,6 +29,9 @@ from praetorian_cli.ui.conversation.endpoint_status import (
 
 
 _REQUEST_FAILED = 'This request could not be completed.'
+_AUTH_FAILED = 'Authentication failed. Check your credentials and sign in again.'
+_NETWORK_FAILED = 'Could not connect to Guard. Check your network connection.'
+_NO_MODEL_UI = object()
 _RECOVERY = 'Use /model to choose another.'
 _UNAVAILABLE = f'This choice is unavailable. {_RECOVERY}'
 _PROVIDER_ERRORS = (
@@ -33,6 +39,12 @@ _PROVIDER_ERRORS = (
     f'GPT-5.4 is unavailable because its provider is turned off. {_RECOVERY}',
 )
 _AI_DISABLED = {'error': 'AI inference features are disabled for this account'}
+
+
+class _MarcusContext(NamedTuple):
+    identity: tuple
+    conversation_id: str | None
+    operator: str | None
 
 
 def _response_body(response):
@@ -68,20 +80,32 @@ class MarcusCommands:
             ))
 
     def _prepare_marcus_account(self):
-        if self.context.account:
-            self.sdk.keychain.account = self.context.account
-        else:
-            self.context.account = self.sdk.keychain.load().account
+        try:
+            if self.context.operator_chat and self.context.operator_chat != self._marcus_context():
+                self.context.clear_conversation()
+                self.console.print('The account changed. Start a new conversation.', style='error')
+                return False
+            if not self.context.account:
+                self.context.account = self.sdk.keychain.load().account
+        except (AuthenticationError, ConfigurationError):
+            self.console.print(_AUTH_FAILED, style='error')
+            return False
+        if self.context.account != self.sdk.keychain.account:
+            self.console.print('The account changed. Select the account again.', style='error')
+            return False
+        return True
 
     def _marcus_context(self):
         keychain = self.sdk.keychain
-        return (
+        identity = (
             id(self.sdk), id(self.sdk.session), id(keychain), keychain.profile, keychain.account,
-            self.context.account, self.context.conversation_id,
+            self.context.account, self.context.scope,
         )
+        operator = self.sdk.accounts.login_principal() if self.context.operator_chat else None
+        return _MarcusContext(identity, self.context.conversation_id, operator)
 
     def _marcus_models(self, context):
-        if context != self._marcus_context():
+        if self.context.operator_chat or context != self._marcus_context():
             return None
         if self.context.account and self.context.account != self.sdk.keychain.account:
             return None
@@ -92,7 +116,7 @@ class MarcusCommands:
         return choices if context == self._marcus_context() else None
 
     def _model_failure(self, context, current, *, error=None):
-        choices = self._marcus_models(context)
+        choices = self._marcus_models(context) if current is not _NO_MODEL_UI else None
         message = _REQUEST_FAILED
         if choices:
             message = _UNAVAILABLE
@@ -183,7 +207,8 @@ class MarcusCommands:
         if args and args[0] == '--query':
             self.context.mode = 'query'
 
-        self._prepare_marcus_account()
+        if not self._prepare_marcus_account():
+            return
         self.console.print('[primary]Entering conversation mode[/primary] [dim](type "/back" to return)[/dim]')
         previous = None
         show_help = False
@@ -203,7 +228,8 @@ class MarcusCommands:
                 self.console.print(f'[dim]Unknown command. Use {commands}[/dim]')
                 show_help = False
             if previous != context:
-                history = MarcusHistory()
+                if previous is None or previous.identity != context.identity or previous.conversation_id:
+                    history = MarcusHistory()
                 pending = None
             previous = context
             current = choices.find(pending or choices.current) if choices else None
@@ -227,6 +253,7 @@ class MarcusCommands:
                     pending = self._pick_model(context, pending, arguments)
                 elif slash_cmd == 'new':
                     pending = None
+                    history = MarcusHistory()
                     self.context.clear_conversation()
                     self.console.print('[success]New conversation started[/success]')
                 elif slash_cmd in ('query', 'agent'):
@@ -242,75 +269,101 @@ class MarcusCommands:
             if pending and not current:
                 self.console.print(_UNAVAILABLE if choices else 'Access denied.', style='error')
                 continue
-            response_text = self._send_to_marcus(message, model=pending, current=current)
+            response_text = self._send_to_marcus(
+                message, model=pending, current=current if choices else _NO_MODEL_UI,
+            )
             if response_text:
                 self.console.print(Markdown(response_text))
                 self.console.print()
 
         self.console.print('[dim]Returned to console.[/dim]')
 
-    def _post_marcus(self, payload, context):
-        url = self.sdk.url('/planner')
-        with self.console.status('Sending...', spinner='dots', spinner_style=self.colors['primary']):
-            response = self.sdk.chariot_request('POST', url, json=payload)
-
-        if (
-            response.status_code != 403 or 'model' in payload or 'conversationId' in payload
-            or not self.context.account or context != self._marcus_context()
-            or _response_body(response) != _AI_DISABLED or not self.sdk.is_praetorian_user()
-        ):
-            return response
-
-        login = self.sdk.accounts.login_principal()
-        self.console.print(f'[dim]AI not enabled on this account -- routing through {login}[/dim]')
+    @contextmanager
+    def _operator_scope(self):
         keychain = self.sdk.keychain
         saved_account = keychain.account
-        message = payload['message']
-        if self.context.account not in message:
-            message = f'[Context: querying data for account {self.context.account}] {message}'
         try:
             keychain.account = None
-            with self.console.status('Sending via Praetorian account...', spinner_style=self.colors['primary']):
-                return self.sdk.chariot_request('POST', url, json={**payload, 'message': message})
+            yield
         finally:
-            keychain.account = saved_account
+            if keychain.account is None:
+                keychain.account = saved_account
+            if self.context.operator_chat and self.context.operator_chat != self._marcus_context():
+                self.context.clear_conversation()
+
+    @contextmanager
+    def _conversation_scope(self):
+        with ExitStack() as scopes:
+            if self.context.operator_chat:
+                scopes.enter_context(self._operator_scope())
+            yield scopes
+
+    def _post_marcus(self, payload):
+        url = self.sdk.url('/planner')
+        with self.console.status('Sending...', spinner='dots', spinner_style=self.colors['primary']):
+            return self.sdk.chariot_request('POST', url, json=payload)
 
     def _send_to_marcus(
-        self, message: str, *, model: str | None = None, current: dict | None = None,
+        self, message: str, *, model: str | None = None, current=_NO_MODEL_UI,
     ) -> Optional[str]:
-        self._prepare_marcus_account()
+        try:
+            if not self._prepare_marcus_account():
+                return None
+            with self._conversation_scope() as scopes:
+                return self._send_marcus_turn(message, model, current, scopes)
+        except (AuthenticationError, ConfigurationError):
+            self.console.print(_AUTH_FAILED, style='error')
+        except requests.RequestException:
+            self.console.print(_NETWORK_FAILED, style='error')
+        except Exception:
+            self.console.print(_REQUEST_FAILED, style='error')
+        return None
+
+    def _send_marcus_turn(self, message, model, current, scopes):
         context = self._marcus_context()
         payload = {'message': message, 'mode': self.context.mode}
         last_key = ''
         if self.context.conversation_id:
             payload['conversationId'] = self.context.conversation_id
-            try:
-                existing, _ = self.sdk.search.by_key_prefix(
-                    f'#message#{self.context.conversation_id}#', user=True
-                )
-                last_key = max((m.get('key', '') for m in existing), default='')
-            except Exception:
-                self.console.print('[error]Could not load the conversation.[/error]')
-                return None
+            existing, _ = self.sdk.search.by_key_prefix(
+                f'#message#{self.context.conversation_id}#', user=True
+            )
+            last_key = max((m.get('key', '') for m in existing), default='')
         elif model:
             payload['model'] = model
 
         if context != self._marcus_context():
             return None
-        try:
-            response = self._post_marcus(payload, context)
-        except Exception:
-            self.console.print(_REQUEST_FAILED, style='error')
-            return None
-
+        response = self._post_marcus(payload)
         if context != self._marcus_context():
             return None
         result = _response_body(response)
+        owner = None
+        if (
+            response.status_code == 403 and result == _AI_DISABLED
+            and not model and not context.conversation_id
+            and self.context.account and self.sdk.is_praetorian_user()
+        ):
+            login = self.sdk.accounts.login_principal()
+            if not login or context != self._marcus_context():
+                return None
+            self.console.print(f'[dim]AI not enabled on this account -- routing through {login}[/dim]')
+            if self.context.account not in message:
+                message = f'[Context: querying data for account {self.context.account}] {message}'
+            owner = context._replace(operator=login)
+            scopes.enter_context(self._operator_scope())
+            context = self._marcus_context()
+            response = self._post_marcus({**payload, 'message': message})
+            if context != self._marcus_context() or login != self.sdk.accounts.login_principal():
+                return None
+            result = _response_body(response)
+            current = _NO_MODEL_UI
         if response.status_code == 409 and result.get('code') == 'selection_unavailable':
             self._model_failure(context, current, error=result.get('error', ''))
             return None
         if response.status_code != 200:
-            self.console.print('Access denied.' if response.status_code == 403 else _REQUEST_FAILED, style='error')
+            messages = {401: _AUTH_FAILED, 403: 'Access denied.'}
+            self.console.print(messages.get(response.status_code, _REQUEST_FAILED), style='error')
             return None
 
         if not self.context.conversation_id:
@@ -320,6 +373,8 @@ class MarcusCommands:
                 self.console.print('[error]Could not start the conversation.[/error]')
                 return None
             self.context.conversation_id = conversation_id
+            if owner:
+                self.context.operator_chat = owner._replace(conversation_id=conversation_id)
             context = self._marcus_context()
             if model:
                 self._confirm_model(context, model)
@@ -402,6 +457,8 @@ class MarcusCommands:
                         if self.context.verbose:
                             self._print_verbose_tool_response(content)
                         pending_tool = None
+            except (AuthenticationError, ConfigurationError, requests.RequestException):
+                raise
             except Exception:
                 pass
 
@@ -486,9 +543,12 @@ class MarcusCommands:
             self.console.print('[warning]No active Marcus conversation[/warning]')
             return
         try:
-            self.sdk.conversations.stop(self.context.conversation_id)
-        except Exception as exc:
-            self.console.print(f'[error]Unable to stop Marcus: {exc}[/error]')
+            if not self._prepare_marcus_account():
+                return
+            with self._conversation_scope():
+                self.sdk.conversations.stop(self.context.conversation_id)
+        except Exception:
+            self.console.print('[error]Unable to stop Marcus.[/error]')
             return
         self.console.print('[success]Stop requested for Marcus and child work[/success]')
 
