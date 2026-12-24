@@ -404,7 +404,7 @@ def azure(sdk, account, tenant, credential):
 
     credential_id = cred.get('credentialId', '')
     category = cred.get('category', 'env-integration')
-    result = sdk.credentials.get(credential_id, category, 'azure', 'token')
+    result = sdk.credentials.get(credential_id, category, 'azure', ['token'])
     client_id, tenant_id, assertion = _azure_token_fields(
         (result or {}).get('credentialValue') or {}
     )

@@ -309,7 +309,7 @@ class TestAzureCLIPath:
         assert call['credential_id'] == CRED_ID
         assert call['category'] == 'env-integration'
         assert call['type'] == 'azure'
-        assert call['format'] == 'token'
+        assert call['format'] == ['token']
 
     def test_multi_without_flags_does_not_login_or_write(self, tmp_path, monkeypatch):
         login_calls = _patch_azure_fs(monkeypatch, tmp_path)
