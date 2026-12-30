@@ -1,5 +1,8 @@
 # Changelog
 
+# 2.7.4
+- [New] `user remove --force` in the Aegis console also removes a Linux account the Aegis v2 endpoint has no ownership record for
+
 # 2.7.3
 - [Update] `update asset -s` now applies the status to the asset's whole application group, as the web UI does; add `--no-cascade` to change only the given asset
 
