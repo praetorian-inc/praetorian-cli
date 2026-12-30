@@ -99,7 +99,7 @@ class _FakeIntegrations:
         self.api = object()
 
     def get(self, key):
-        """Get an integration, whose record embeds the webhook auth PIN."""
+        """Get an integration, which can contain sensitive settings."""
         return {}
 
     def list(self, offset=None):
@@ -108,6 +108,8 @@ class _FakeIntegrations:
 
 
 class _FakeWebhook:
+    """Simulate an older SDK that still exposes inbound webhook credentials."""
+
     def __init__(self):
         self.api = object()
 

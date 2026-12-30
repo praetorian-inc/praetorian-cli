@@ -18,19 +18,17 @@ from mcp.types import (
 )
 
 # Tool-name patterns classified as sensitive: their tools return or manage
-# secret material (credential-broker payloads, API-key secrets, the webhook
-# auth PIN, integration records that embed that PIN) or change account
-# membership. A sensitive tool never matches a wildcard allow pattern: it is
-# exposed only when an allow entry names it exactly. When adding a new entity
-# or method to the SDK that returns or manages secret material, add its family
-# to this tuple — nothing detects an unclassified secret-bearing tool
-# automatically.
+# secret material (credential-broker payloads, API-key secrets, integration
+# records with credentials) or change account membership. A sensitive tool
+# never matches a wildcard allow pattern. Only its exact name enables it.
+# When adding an SDK entity or method that returns or manages secret material,
+# add its family here. Unclassified tools are not detected automatically.
 SENSITIVE_TOOL_PATTERNS = (
     'accounts_*',
     'credentials_*',
     'integrations_*',
     'keys_*',
-    'webhook_*',
+    'webhook_*',  # Keep legacy SDK instances covered by the wildcard restriction.
 )
 
 

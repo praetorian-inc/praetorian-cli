@@ -171,25 +171,6 @@ def definition(sdk, path, name):
 
 @add.command()
 @cli_handler
-def webhook(sdk):
-    """ Generate an authenticated URL for posting assets and risks
-
-    The command prints the URL of the webhook generated. If the webhook
-    is already present, you need to first delete it before generating
-    a new one.
-
-    \b
-    Example usages:
-        - guard add webhook
-    """
-    if sdk.webhook.get_record():
-        click.echo('There is an existing webhook. Delete it first before adding a new one.')
-    else:
-        click.echo(sdk.webhook.upsert())
-
-
-@add.command()
-@cli_handler
 @click.argument('name', required=True)
 @click.option('-a', '--asset', required=True,
               help='Existing asset key, hostname, IP, or friendly name')

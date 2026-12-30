@@ -31,7 +31,6 @@ from praetorian_cli.sdk.entities.seeds import Seeds
 from praetorian_cli.sdk.entities.settings import Settings
 from praetorian_cli.sdk.entities.statistics import Statistics
 from praetorian_cli.sdk.entities.webpage import Webpage
-from praetorian_cli.sdk.entities.webhook import Webhook
 from praetorian_cli.sdk.keychain import Keychain
 from praetorian_cli.sdk.model.globals import GLOBAL_FLAG, DEFAULT_HTTP_TIMEOUT
 from praetorian_cli.sdk.model.query import Query, my_params_to_query, DEFAULT_PAGE_SIZE
@@ -56,7 +55,6 @@ class Chariot:
         self.attributes = Attributes(self)
         self.search = Search(self)
         self.scanners = Scanners(self)
-        self.webhook = Webhook(self)
         self.statistics = Statistics(self)
         self.ad = AD(self)
         self.aegis = Aegis(self)

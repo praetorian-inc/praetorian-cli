@@ -69,21 +69,6 @@ def attribute(chariot, key):
 
 
 @delete.command()
-@cli_handler
-def webhook(chariot):
-    """ Delete webhook
-
-    Example usage:
-        - guard delete webhook
-    """
-    if chariot.webhook.get_record():
-        chariot.webhook.delete()
-        click.echo('Webhook successfully deleted.')
-    else:
-        click.echo('No webhook previously exists.')
-
-
-@delete.command()
 @click.argument('key', required=True)
 @cli_handler
 def seed(chariot, key):
