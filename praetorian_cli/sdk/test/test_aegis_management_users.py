@@ -85,6 +85,19 @@ def test_remove_system_user_posts_legacy_management_task():
     assert 'endpoint_agent_id' not in api.calls[0]['body']['parameters']
 
 
+def test_remove_system_user_sends_force_only_when_requested():
+    api = FakeAPI()
+
+    Aegis(api).remove_system_user('endpoint-1', 'pentester', force=True)
+
+    assert api.calls[0]['body']['parameters'] == {
+        'endpoint_agent_id': 'endpoint-1',
+        'username': 'pentester',
+        'remove_home': '',
+        'force': '--force',
+    }
+
+
 @pytest.mark.parametrize('method', ['add_system_user', 'remove_system_user'])
 def test_system_user_methods_require_endpoint_uuid(method):
     with pytest.raises(ValueError, match='endpoint ID is required'):

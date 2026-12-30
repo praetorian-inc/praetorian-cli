@@ -400,7 +400,8 @@ class Aegis:
             ),
         )
 
-    def remove_system_user(self, agent_id: str, username: str, remove_home: bool = False, *, legacy: bool = False) -> dict:
+    def remove_system_user(self, agent_id: str, username: str, remove_home: bool = False, *,
+                           force: bool = False, legacy: bool = False) -> dict:
         """Remove a Linux user through Aegis management."""
         remove_home_value = '--remove-home' if remove_home else ''
         return self.api.post(
@@ -411,6 +412,7 @@ class Aegis:
                 {
                     'username': _required_username(username),
                     'remove_home': remove_home_value,
+                    **({'force': '--force'} if force else {}),
                 },
                 legacy,
             ),

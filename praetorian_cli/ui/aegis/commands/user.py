@@ -39,9 +39,15 @@ def handle_user(menu, args):
         return
 
     action = parsed['action']
+    if parsed['force'] and legacy:
+        menu.console.print("\n  --force is available only for Aegis v2 endpoints.\n")
+        menu.pause()
+        return
     action_label = 'add' if action == 'add' else 'remove'
     if not parsed['yes']:
         remove_home_note = ' and remove home directory' if parsed['remove_home'] else ''
+        if parsed['force']:
+            remove_home_note += ' (forced)'
         if not Confirm.ask(f"\n  {action_label.title()} user '{username}' on agent {agent_id}{remove_home_note}?"):
             menu.console.print('  Cancelled\n')
             menu.pause()
@@ -56,6 +62,7 @@ def handle_user(menu, args):
                 agent_id,
                 username,
                 remove_home=parsed['remove_home'],
+                force=parsed['force'],
                 legacy=legacy,
             )
             _print_result(menu, 'User removal queued', agent_id, username, response)
@@ -70,10 +77,12 @@ def show_user_help(menu):
     help_text = """
   Aegis User Commands
 
-  user add <username> [--yes]                    Add a Linux user on the selected agent
-  user remove <username> [--remove-home] [--yes] Remove a Linux user from the selected agent
+  user add <username> [--yes]                              Add a Linux user on the selected agent
+  user remove <username> [--remove-home] [--force] [--yes] Remove a Linux user from the selected agent
 
   Aegis v1 uses its Velociraptor client ID; Aegis v2 uses its endpoint UUID.
+
+  --force (Aegis v2 only) also removes an account Aegis has no ownership record for.
 
   Examples:
     set 1
@@ -92,12 +101,12 @@ def complete(menu, text, tokens):
     if len(tokens) == 2 and tokens[1] not in ACTIONS:
         return [action for action in ACTIONS if action.startswith(text)]
     if text.startswith('-'):
-        return [option for option in ('--remove-home', '--yes', '--help', '-y', '-h') if option.startswith(text)]
+        return [option for option in ('--remove-home', '--force', '--yes', '--help', '-y', '-h') if option.startswith(text)]
     return []
 
 
 def _parse_args(args):
-    parsed = {'action': None, 'username': None, 'remove_home': False, 'yes': False, 'help': False}
+    parsed = {'action': None, 'username': None, 'remove_home': False, 'force': False, 'yes': False, 'help': False}
     for token in args:
         value = token.lower()
         if value in ('--help', '-h', 'help'):
@@ -108,6 +117,9 @@ def _parse_args(args):
             continue
         if value == '--remove-home':
             parsed['remove_home'] = True
+            continue
+        if value == '--force':
+            parsed['force'] = True
             continue
         if parsed['action'] is None:
             parsed['action'] = ALIASES.get(value, value)
@@ -121,6 +133,8 @@ def _parse_args(args):
         raise ValueError(f"unknown user action: {parsed['action']}")
     if parsed['remove_home'] and parsed['action'] != 'remove':
         raise ValueError('--remove-home is only valid with user remove')
+    if parsed['force'] and parsed['action'] != 'remove':
+        raise ValueError('--force is only valid with user remove')
     return parsed
 
 
