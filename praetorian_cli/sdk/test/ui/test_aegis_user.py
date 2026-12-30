@@ -67,6 +67,7 @@ def test_user_remove_uses_selected_v2_endpoint_uuid_without_legacy_access():
         'endpoint_id': 'endpoint-1',
         'username': 'pentester',
         'remove_home': True,
+        'force': False,
         'legacy': False,
     }]
     output = '\n'.join(menu.console.lines)
@@ -121,7 +122,22 @@ def test_user_rejects_invalid_username_before_api_call():
     assert menu.paused is True
 
 
+def test_user_remove_force_passes_force_to_v2_endpoint():
+    menu = Menu(V2Endpoint())
+
+    handle_user(menu, ['remove', 'pentester', '--force', '--yes'])
+
+    assert menu.sdk.aegis.calls == [{
+        'method': 'remove_system_user',
+        'endpoint_id': 'endpoint-1',
+        'username': 'pentester',
+        'remove_home': False,
+        'force': True,
+        'legacy': False,
+    }]
+
+
 def test_user_completion_for_v1_and_v2_agents():
     assert complete(Menu(V2Endpoint()), 'ad', ['user']) == ['add']
-    assert complete(Menu(V2Endpoint()), '--', ['user', 'remove', 'pentester']) == ['--remove-home', '--yes', '--help']
+    assert complete(Menu(V2Endpoint()), '--', ['user', 'remove', 'pentester']) == ['--remove-home', '--force', '--yes', '--help']
     assert complete(Menu(V1Agent()), 'ad', ['user']) == ['add']

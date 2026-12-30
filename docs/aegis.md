@@ -123,6 +123,9 @@ configuration, runtime/readiness reason, observation time, authorized users,
 service/connector/origin health, the latest error, and bounded network
 diagnostics when available.
 
+`user remove --force` (Aegis v2 only) also removes a local account the endpoint
+has no ownership record for, such as one left behind by an interrupted add.
+
 Create and remove queue management tasks; they do not modify the local machine.
 Tunnel state is read from canonical endpoint inventory and persisted tunnel
 status, so configured/running tunnels remain visible across endpoint

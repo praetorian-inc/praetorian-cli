@@ -200,12 +200,13 @@ class MockAegis:
             'message': 'queued',
         })
 
-    def remove_system_user(self, endpoint_id, username, remove_home=False, *, legacy=False):
+    def remove_system_user(self, endpoint_id, username, remove_home=False, *, force=False, legacy=False):
         self.calls.append({
             'method': 'remove_system_user',
             'endpoint_id': endpoint_id,
             'username': username,
             'remove_home': remove_home,
+            'force': force,
             'legacy': legacy,
         })
         error = (self._responses.get('user_errors') or {}).get('remove')
