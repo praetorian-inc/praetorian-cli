@@ -39,6 +39,10 @@ def handle_user(menu, args):
         return
 
     action = parsed['action']
+    if parsed['force'] and legacy:
+        menu.console.print("\n  --force is available only for Aegis v2 endpoints.\n")
+        menu.pause()
+        return
     action_label = 'add' if action == 'add' else 'remove'
     if not parsed['yes']:
         remove_home_note = ' and remove home directory' if parsed['remove_home'] else ''

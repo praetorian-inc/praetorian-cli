@@ -137,6 +137,15 @@ def test_user_remove_force_passes_force_to_v2_endpoint():
     }]
 
 
+def test_user_remove_force_is_rejected_for_v1_agent_before_dispatch():
+    menu = Menu(V1Agent())
+
+    handle_user(menu, ['remove', 'pentester', '--force', '--yes'])
+
+    assert menu.sdk.aegis.calls == []
+    assert '--force is available only for Aegis v2 endpoints' in '\n'.join(menu.console.lines)
+
+
 def test_user_completion_for_v1_and_v2_agents():
     assert complete(Menu(V2Endpoint()), 'ad', ['user']) == ['add']
     assert complete(Menu(V2Endpoint()), '--', ['user', 'remove', 'pentester']) == ['--remove-home', '--force', '--yes', '--help']
